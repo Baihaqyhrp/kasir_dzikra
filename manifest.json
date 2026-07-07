@@ -1,0 +1,66 @@
+{
+  "name": "Kasir Dzikra Sport Center",
+  "short_name": "Kasir Dzikra",
+  "description": "Aplikasi kasir untuk Dzikra Sport Center - booking lapangan, penjualan minuman, pencatatan pengeluaran",
+  "start_url": "/kasir_dzikra/",
+  "scope": "/kasir_dzikra/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#FFFFFF",
+  "theme_color": "#15803D",
+  "icons": [
+    {
+      "src": "./icons/icon-192x192.svg",
+      "sizes": "192x192",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
+    {
+      "src": "./icons/icon-512x512.svg",
+      "sizes": "512x512",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
+    {
+      "src": "./icons/icon-192x192-maskable.svg",
+      "sizes": "192x192",
+      "type": "image/svg+xml",
+      "purpose": "maskable"
+    },
+    {
+      "src": "./icons/icon-512x512-maskable.svg",
+      "sizes": "512x512",
+      "type": "image/svg+xml",
+      "purpose": "maskable"
+    }
+  ],
+  "categories": ["business", "productivity"],
+  "shortcuts": [
+    {
+      "name": "Live Booking",
+      "short_name": "Live",
+      "description": "Lihat live booking lapangan",
+      "url": "/kasir_dzikra/?tab=live",
+      "icons": [
+        {
+          "src": "./icons/icon-96x96.svg",
+          "sizes": "96x96",
+          "type": "image/svg+xml"
+        }
+      ]
+    },
+    {
+      "name": "Booking Baru",
+      "short_name": "Booking",
+      "description": "Buat booking lapangan baru",
+      "url": "/kasir_dzikra/?tab=transaksi",
+      "icons": [
+        {
+          "src": "./icons/icon-96x96.svg",
+          "sizes": "96x96",
+          "type": "image/svg+xml"
+        }
+      ]
+    }
+  ]
+}
