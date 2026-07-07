@@ -1,0 +1,424 @@
+  <!DOCTYPE html>
+  <html lang="id">
+  <head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1">
+  <title>Kasir Dzikra Sport Center</title>
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+
+  <link rel="stylesheet" href="style.css">
+  </head>
+  <body>
+
+  <div id="app">
+
+    <header class="topbar">
+      <div class="topbar__brand">
+        <span class="brand-mark"><i class="fa-solid fa-volleyball"></i></span>
+        <div class="brand-text">
+          <span class="brand-name">KASIR</span>
+          <span class="brand-sub">Dzikra Sport Center</span>
+        </div>
+      </div>
+      <div class="topbar__date">
+        <label for="tanggal-aktif"><i class="fa-regular fa-calendar"></i></label>
+        <input type="date" id="tanggal-aktif">
+      </div>
+    </header>
+
+    <nav class="tabs">
+      <button class="tab-btn active" data-tab="live"><i class="fa-solid fa-tower-broadcast"></i> Live</button>
+      <button class="tab-btn" data-tab="transaksi"><i class="fa-solid fa-futbol"></i> Booking GOR</button>
+      <button class="tab-btn" data-tab="minuman"><i class="fa-solid fa-bottle-water"></i> Minuman</button>
+      <button class="tab-btn" data-tab="pengeluaran"><i class="fa-solid fa-minus"></i> Pengeluaran</button>
+      <button class="tab-btn" data-tab="rekap"><i class="fa-solid fa-chart-simple"></i> Rekap</button>
+      <button class="tab-btn" data-tab="pengaturan"><i class="fa-solid fa-gear"></i> Pengaturan</button>
+    </nav>
+
+    <main class="content">
+
+      <!-- ================= LIVE BOOKING (HALAMAN AWAL) ================= -->
+      <section id="tab-live" class="tab-panel active">
+        <div class="card">
+          <div class="list-card__head">
+            <h2><i class="fa-solid fa-tower-broadcast" style="color:var(--c-primary)"></i> Live Booking Hari Ini</h2>
+            <span class="badge" id="live-tanggal-label"></span>
+          </div>
+          <p class="rekap-sub">Pilih lapangan dulu untuk menampilkan live booking hari ini.</p>
+          <div class="lapangan-picker" id="live-lapangan-picker"></div>
+          <div class="table-wrap">
+            <table class="live-table" id="tabel-live">
+              <thead><tr><th>Lapangan</th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+          <div class="live-legend">
+            <span><i class="dot dot--free"></i> Tersedia</span>
+            <span><i class="dot dot--booked"></i> Sudah Booking</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= TRANSAKSI GOR ================= -->
+      <section id="tab-transaksi" class="tab-panel">
+        <div class="card form-card">
+          <h2><i class="fa-solid fa-futbol" style="color:var(--c-primary)"></i> Booking Lapangan Baru</h2>
+          <form id="form-transaksi">
+            <div class="form-row">
+              <label>Lapangan</label>
+              <select id="input-lapangan" required></select>
+            </div>
+            <div class="form-row two-col">
+              <div>
+                <label>Jam Mulai</label>
+                <select id="input-mulai" required></select>
+              </div>
+              <div>
+                <label>Durasi (jam)</label>
+                <input type="number" id="input-jam" min="0.5" step="0.5" value="1" required>
+              </div>
+            </div>
+            <div class="chip-row" id="durasi-chips">
+              <button type="button" class="chip" data-val="1">1 jam</button>
+              <button type="button" class="chip" data-val="1.5">1.5 jam</button>
+              <button type="button" class="chip" data-val="2">2 jam</button>
+              <button type="button" class="chip" data-val="2.5">2.5 jam</button>
+              <button type="button" class="chip" data-val="3">3 jam</button>
+            </div>
+            <div class="form-row">
+              <label>Harga / Jam (Rp)</label>
+              <input type="number" id="input-harga-jam" min="0" step="1000" required>
+            </div>
+            <div class="form-row">
+              <label>Nama Pelanggan <span class="opt">(opsional)</span></label>
+              <input type="text" id="input-nama" placeholder="Contoh: Rian">
+            </div>
+            <div class="form-row">
+              <label>Metode Pembayaran</label>
+              <div class="pay-toggle">
+                <button type="button" class="pay-btn active" data-metode="Cash"><i class="fa-solid fa-money-bill-wave"></i> Cash</button>
+                <button type="button" class="pay-btn" data-metode="QRIS"><i class="fa-solid fa-qrcode"></i> QRIS</button>
+              </div>
+              <input type="hidden" id="input-metode" value="Cash">
+            </div>
+            <div class="form-row">
+              <label>Kasir Bertugas</label>
+              <div class="pay-toggle kasir-toggle" id="kasir-toggle-gor">
+                <button type="button" class="pay-btn active" data-kasir="Admin Siang"><i class="fa-solid fa-sun"></i> Admin Siang</button>
+                <button type="button" class="pay-btn" data-kasir="Admin Malam"><i class="fa-solid fa-moon"></i> Admin Malam</button>
+              </div>
+              <input type="hidden" id="input-kasir-gor" value="Admin Siang">
+            </div>
+            <div class="total-preview">
+              Total: <strong id="preview-total">Rp 0</strong>
+            </div>
+            <p class="form-warning" id="form-warning"></p>
+            <button type="submit" class="btn-submit"><i class="fa-solid fa-check"></i> Simpan Booking</button>
+          </form>
+        </div>
+
+        <div class="card list-card">
+          <div class="list-card__head">
+            <h2>Booking GOR Hari Ini</h2>
+            <span class="badge" id="jumlah-transaksi">0 booking</span>
+          </div>
+          <div class="table-wrap">
+            <table id="tabel-transaksi">
+              <thead>
+                <tr>
+                  <th>Jam</th>
+                  <th>Lapangan</th>
+                  <th>Pelanggan</th>
+                  <th>Durasi</th>
+                  <th>Metode</th>
+                  <th>Kasir</th>
+                  <th>Total</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+            <p class="empty-msg" id="empty-transaksi">Belum ada booking hari ini.</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= MINUMAN ================= -->
+      <section id="tab-minuman" class="tab-panel">
+        <div class="card form-card">
+          <h2><i class="fa-solid fa-bottle-water" style="color:var(--c-minuman)"></i> Catat Penjualan Minuman</h2>
+          <form id="form-minuman">
+            <div class="form-row">
+              <label>Minuman</label>
+              <select id="input-jenis-minuman" required></select>
+            </div>
+            <div class="form-row" id="row-jumlah-minuman">
+              <label>Jumlah (biji)</label>
+              <input type="number" id="input-jumlah-minuman" min="1" step="1" value="1">
+            </div>
+            <div class="form-row" id="row-harga-minuman">
+              <label>Harga (Rp)</label>
+              <input type="number" id="input-harga-minuman" min="0" step="500" required>
+            </div>
+            <div class="form-row">
+              <label>Kasir Bertugas</label>
+              <div class="pay-toggle kasir-toggle" id="kasir-toggle-minuman">
+                <button type="button" class="pay-btn active" data-kasir="Admin Siang"><i class="fa-solid fa-sun"></i> Admin Siang</button>
+                <button type="button" class="pay-btn" data-kasir="Admin Malam"><i class="fa-solid fa-moon"></i> Admin Malam</button>
+              </div>
+              <input type="hidden" id="input-kasir-minuman" value="Admin Siang">
+            </div>
+            <div class="total-preview total-preview--teal">
+              Total: <strong id="preview-total-minuman">Rp 0</strong>
+            </div>
+            <button type="submit" class="btn-submit btn-submit--teal"><i class="fa-solid fa-check"></i> Simpan Penjualan</button>
+          </form>
+        </div>
+
+        <div class="card">
+          <div class="list-card__head">
+            <h2>Terjual Hari Ini</h2>
+            <span class="badge badge--teal">Tap +1 untuk catat cepat</span>
+          </div>
+          <div class="minuman-summary" id="minuman-summary"></div>
+        </div>
+
+        <div class="card list-card">
+          <div class="list-card__head">
+            <h2>Riwayat Penjualan Minuman</h2>
+            <span class="badge badge--teal" id="jumlah-minuman">0 transaksi</span>
+          </div>
+          <div class="table-wrap">
+            <table id="tabel-minuman-jual">
+              <thead>
+                <tr>
+                  <th>Jam</th>
+                  <th>Minuman</th>
+                  <th>Jumlah</th>
+                  <th>Kasir</th>
+                  <th>Total</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+            <p class="empty-msg" id="empty-minuman">Belum ada penjualan minuman hari ini.</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= PENGELUARAN ================= -->
+      <section id="tab-pengeluaran" class="tab-panel">
+        <div class="card form-card">
+          <h2>Catat Pengeluaran</h2>
+          <form id="form-pengeluaran">
+            <div class="form-row">
+              <label>Kategori</label>
+              <div class="pay-toggle kategori-toggle" id="kategori-toggle-pengeluaran">
+                <button type="button" class="pay-btn active" data-kategori="GOR"><i class="fa-solid fa-futbol"></i> GOR</button>
+                <button type="button" class="pay-btn" data-kategori="Minuman"><i class="fa-solid fa-bottle-water"></i> Minuman</button>
+              </div>
+              <input type="hidden" id="input-kategori-pengeluaran" value="GOR">
+            </div>
+            <div class="form-row">
+              <label>Keterangan</label>
+              <input type="text" id="input-ket-pengeluaran" placeholder="Contoh: Beli air minum, bayar listrik" required>
+            </div>
+            <div class="form-row">
+              <label>Jumlah (Rp)</label>
+              <input type="number" id="input-jumlah-pengeluaran" min="0" step="1000" required>
+            </div>
+            <button type="submit" class="btn-submit btn-submit--red"><i class="fa-solid fa-check"></i> Simpan Pengeluaran</button>
+          </form>
+        </div>
+
+        <div class="card list-card">
+          <div class="list-card__head">
+            <h2>Pengeluaran Hari Ini</h2>
+            <span class="badge badge--red" id="jumlah-pengeluaran">0 item</span>
+          </div>
+          <div class="expense-stats">
+            <span class="badge badge--blue"><i class="fa-solid fa-futbol"></i> GOR: <b id="stat-pengeluaran-gor">Rp 0</b></span>
+            <span class="badge badge--teal"><i class="fa-solid fa-bottle-water"></i> Minuman: <b id="stat-pengeluaran-minuman">Rp 0</b></span>
+          </div>
+          <div class="table-wrap">
+            <table id="tabel-pengeluaran">
+              <thead>
+                <tr>
+                  <th>Jam</th>
+                  <th>Kategori</th>
+                  <th>Keterangan</th>
+                  <th>Jumlah</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+            <p class="empty-msg" id="empty-pengeluaran">Belum ada pengeluaran hari ini.</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= REKAP ================= -->
+      <section id="tab-rekap" class="tab-panel">
+        <div class="rekap-grid">
+          <div class="rekap-card rekap-card--income">
+            <i class="fa-solid fa-sack-dollar"></i>
+            <span class="rekap-label">Total Pemasukan</span>
+            <span class="rekap-value" id="rekap-pemasukan">Rp 0</span>
+          </div>
+          <div class="rekap-card rekap-card--expense">
+            <i class="fa-solid fa-arrow-trend-down"></i>
+            <span class="rekap-label">Total Pengeluaran</span>
+            <span class="rekap-value" id="rekap-pengeluaran">Rp 0</span>
+          </div>
+          <div class="rekap-card rekap-card--net">
+            <i class="fa-solid fa-scale-balanced"></i>
+            <span class="rekap-label">Laba Bersih</span>
+            <span class="rekap-value" id="rekap-bersih">Rp 0</span>
+          </div>
+          <div class="rekap-card rekap-card--booking">
+            <i class="fa-solid fa-calendar-check"></i>
+            <span class="rekap-label">Jumlah Booking GOR</span>
+            <span class="rekap-value" id="rekap-booking">0</span>
+          </div>
+        </div>
+
+        <div class="rekap-split">
+          <div class="card split-card split-card--gor">
+            <h2><i class="fa-solid fa-futbol" style="color:var(--c-primary)"></i> Pendapatan GOR</h2>
+            <div class="split-total" id="rekap-gor-total">Rp 0</div>
+            <div class="split-rows">
+              <div class="split-row"><span>Cash</span><span id="rekap-cash">Rp 0</span></div>
+              <div class="split-row"><span>QRIS</span><span id="rekap-qris">Rp 0</span></div>
+            </div>
+            <div class="split-divider"></div>
+            <div class="split-rows" id="rekap-kasir-gor"></div>
+            <div class="split-divider"></div>
+            <div class="split-rows">
+              <div class="split-row split-row--minus"><span>Pengeluaran GOR</span><span id="rekap-pengeluaran-gor">- Rp 0</span></div>
+              <div class="split-row split-row--laba"><span>Laba GOR</span><span id="rekap-laba-gor">Rp 0</span></div>
+            </div>
+          </div>
+
+          <div class="card split-card split-card--minuman">
+            <h2><i class="fa-solid fa-bottle-water" style="color:var(--c-minuman)"></i> Pendapatan Minuman</h2>
+            <div class="split-total split-total--teal" id="rekap-minuman-total">Rp 0</div>
+            <div class="split-rows" id="rekap-per-minuman"></div>
+            <div class="split-divider"></div>
+            <div class="split-rows">
+              <div class="split-row split-row--minus"><span>Pengeluaran Minuman</span><span id="rekap-pengeluaran-minuman">- Rp 0</span></div>
+              <div class="split-row split-row--laba split-row--laba-teal"><span>Laba Minuman</span><span id="rekap-laba-minuman">Rp 0</span></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>Ringkasan Tanggal <span id="rekap-tanggal-label"></span></h2>
+          <p class="rekap-sub" id="rekap-jumlah-transaksi">0 booking · 0 pengeluaran</p>
+          <div class="rekap-actions">
+            <button class="btn-outline" id="btn-cetak"><i class="fa-solid fa-print"></i> Cetak Rekap</button>
+            <button class="btn-outline btn-outline--green" id="btn-kirim-sheets"><i class="fa-brands fa-google-drive"></i> Kirim ke Google Sheets</button>
+          </div>
+          <p class="form-warning" id="sheets-status"></p>
+        </div>
+
+        <div class="card">
+          <h2>Live Booking Hari Ini</h2>
+          <span class="badge">Hanya menampilkan booking pada tanggal aktif</span>
+          <div class="table-wrap">
+            <table class="live-table" id="tabel-live-rekap">
+              <thead><tr><th>Lapangan</th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= PENGATURAN ================= -->
+      <section id="tab-pengaturan" class="tab-panel">
+        <div class="card form-card">
+          <h2><i class="fa-solid fa-futbol" style="color:var(--c-primary)"></i> Tambah / Kelola Lapangan</h2>
+          <form id="form-lapangan">
+            <div class="form-row two-col">
+              <div>
+                <label>Nama Lapangan</label>
+                <input type="text" id="input-nama-lapangan" placeholder="Contoh: Futsal 3" required>
+              </div>
+              <div>
+                <label>Harga Default / Jam (Rp)</label>
+                <input type="number" id="input-harga-default" min="0" step="1000" required>
+              </div>
+            </div>
+            <button type="submit" class="btn-submit"><i class="fa-solid fa-plus"></i> Tambah Lapangan</button>
+          </form>
+        </div>
+        <div class="card list-card">
+          <h2>Daftar Lapangan</h2>
+          <div class="table-wrap">
+            <table id="tabel-lapangan">
+              <thead><tr><th>Nama</th><th>Harga Default</th><th></th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card form-card">
+          <h2><i class="fa-solid fa-bottle-water" style="color:var(--c-minuman)"></i> Tambah / Kelola Minuman</h2>
+          <form id="form-minuman-setting">
+            <div class="form-row">
+              <label>Nama Minuman</label>
+              <input type="text" id="input-nama-minuman" placeholder="Contoh: Linq" required>
+            </div>
+            <div class="form-row">
+              <label>Harga per Satuan <span class="opt">(dalam ribuan)</span></label>
+              <input type="number" id="input-harga-minuman-setting" min="0" step="1" placeholder="Contoh: 5" required>
+              <p class="input-hint">Cukup ketik angka ribuan. <span id="preview-harga-minuman-setting">Ketik angka untuk melihat konversi →</span></p>
+            </div>
+            <button type="submit" class="btn-submit btn-submit--teal"><i class="fa-solid fa-plus"></i> Tambah Minuman</button>
+          </form>
+        </div>
+        <div class="card list-card">
+          <h2>Daftar Minuman</h2>
+          <div class="table-wrap">
+            <table id="tabel-minuman-setting">
+              <thead><tr><th>Nama</th><th>Harga / Satuan</th><th></th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card form-card">
+          <h2><i class="fa-brands fa-google-drive" style="color:var(--c-green)"></i> Pengaturan Google Sheets</h2>
+          <p class="rekap-sub">Tempel URL Web App dari Google Apps Script di sini agar tombol "Kirim ke Google Sheets" berfungsi. Lihat panduan cara membuatnya yang sudah dikirim terpisah.</p>
+          <form id="form-sheets">
+            <div class="form-row">
+              <label>ID atau URL Spreadsheet Tujuan</label>
+              <input type="text" id="input-spreadsheet-target" placeholder="Contoh: 1ABCxyz123 atau https://docs.google.com/spreadsheets/d/1ABCxyz123/edit">
+            </div>
+            <div class="form-row">
+              <label>URL Web App Google Apps Script</label>
+              <input type="url" id="input-sheets-url" placeholder="https://script.google.com/macros/s/xxxxx/exec">
+            </div>
+            <button type="submit" class="btn-submit btn-submit--green"><i class="fa-solid fa-floppy-disk"></i> Simpan URL</button>
+            <button type="button" class="btn-submit btn-submit--green" id="btn-test-sheets" style="margin-top: 8px;"><i class="fa-solid fa-plug-circle-check"></i> Test Koneksi</button>
+          </form>
+        </div>
+      </section>
+
+    </main>
+  </div>
+
+  <button id="fab-live" class="fab-live hide"><i class="fa-solid fa-tower-broadcast"></i> <span>Lihat Live Booking</span></button>
+
+  <div id="welcome-root"></div>
+  <div id="modal-root"></div>
+  <div class="toast-root" id="toast-root"></div>
+
+  <script src="script.js"></script>
+  </body>
+  </html>
