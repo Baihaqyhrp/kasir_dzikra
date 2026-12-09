@@ -247,16 +247,47 @@
   }
 
   function readCloudState_(date) {
-    const dataSheet = getCloudSheet_(CLOUD_DATA_NAME, ['Kunci', 'Data JSON', 'Diperbarui', 'Oleh', 'Versi']);
-    const state = {
-      lapangan: readCloudValue_(dataSheet, 'catalog:lapangan', []),
-      minuman: readCloudValue_(dataSheet, 'catalog:minuman', []),
-      data: {}
-    };
-    if (date && /^\d{4}-\d{2}-\d{2}$/.test(date)) {
-      const empty = { transaksi: [], pengeluaran: [], minuman: [] };
-      state.data[date] = readCloudValue_(dataSheet, 'day:' + date, empty);
-    }
+    const opsSheet = getCloudSheet_(CLOUD_OPS_NAME, ['Operation ID', 'Waktu Server', 'Karyawan', 'Tanggal', 'Koleksi', 'Record ID', 'Aksi', 'Payload JSON']);
+    const state = { lapangan: [], minuman: [], data: {} };
+    if (date) state.data[date] = { transaksi: [], pengeluaran: [], minuman: [] };
+
+    const lastRow = opsSheet.getLastRow();
+    if (lastRow < 2) return state;
+    const values = opsSheet.getRange(2, 1, lastRow - 1, 8).getValues();
+    values.forEach(row => {
+      const operationDate = String(row[3] || '');
+      const collection = String(row[4] || '');
+      const recordId = String(row[5] || '');
+      const action = String(row[6] || '');
+      let record = null;
+      if (action === 'put') {
+        try { record = JSON.parse(String(row[7] || '{}')); } catch (_) { record = null; }
+      }
+
+      if (collection === 'lapangan' || collection === 'minumanMaster') {
+        const target = collection === 'lapangan' ? state.lapangan : state.minuman;
+        const index = target.findIndex(item => String(item.id) === recordId);
+        if (action === 'delete' && index >= 0) target.splice(index, 1);
+        if (action === 'put' && record) {
+          record.id = recordId;
+          if (index >= 0) target[index] = record;
+          else target.push(record);
+        }
+        return;
+      }
+
+      if (!date || operationDate !== date) return;
+      if (!state.data[operationDate]) state.data[operationDate] = { transaksi: [], pengeluaran: [], minuman: [] };
+      const target = state.data[operationDate][collection];
+      if (!Array.isArray(target)) return;
+      const index = target.findIndex(item => String(item.id) === recordId);
+      if (action === 'delete' && index >= 0) target.splice(index, 1);
+      if (action === 'put' && record) {
+        record.id = recordId;
+        if (index >= 0) target[index] = record;
+        else target.push(record);
+      }
+    });
     return state;
   }
 
@@ -265,10 +296,13 @@
     const lock = LockService.getScriptLock();
     if (!lock.tryLock(10000)) throw new Error('Database sedang menerima banyak perubahan. Coba lagi sebentar lagi.');
     try {
-      const dataSheet = getCloudSheet_(CLOUD_DATA_NAME, ['Kunci', 'Data JSON', 'Diperbarui', 'Oleh', 'Versi']);
-      const opsSheet = getCloudSheet_(CLOUD_OPS_NAME, ['Operation ID', 'Waktu Server', 'Karyawan', 'Koleksi', 'Record ID', 'Aksi']);
-      const states = {};
+      const opsSheet = getCloudSheet_(CLOUD_OPS_NAME, ['Operation ID', 'Waktu Server', 'Karyawan', 'Tanggal', 'Koleksi', 'Record ID', 'Aksi', 'Payload JSON']);
+      const lastRow = opsSheet.getLastRow();
+      const knownOps = lastRow > 1
+        ? new Set(opsSheet.getRange(2, 1, lastRow - 1, 1).getValues().flat().map(String))
+        : new Set();
       const operationsToLog = [];
+
       changes.forEach(change => {
         const collection = String(change.collection || '');
         const action = String(change.action || '');
@@ -283,40 +317,16 @@
         if ((!isCatalog && !/^\d{4}-\d{2}-\d{2}$/.test(date)) || (isCatalog && date)) {
           throw new Error('Tanggal data tidak valid.');
         }
-        if (findCloudRow_(opsSheet, opId) >= 0) return;
+        if (knownOps.has(opId)) return;
 
-        const key = isCatalog ? 'catalog:' + (collection === 'lapangan' ? 'lapangan' : 'minuman') : 'day:' + date;
-        if (!states[key]) {
-          const fallback = isCatalog ? [] : { transaksi: [], pengeluaran: [], minuman: [] };
-          states[key] = readCloudValue_(dataSheet, key, fallback);
-        }
-        const records = isCatalog
-          ? states[key]
-          : states[key][collection];
-        if (!Array.isArray(records)) throw new Error('Struktur data cloud tidak valid.');
-        const existingIndex = records.findIndex(record => String(record.id) === recordId);
-
-        if (action === 'put') {
-          const record = Object.assign({}, change.record || {}, { id: recordId });
-          if (existingIndex < 0) {
-            if (insertOnly && isCatalog) {
-              const normalizedName = String(record.nama || '').trim().toLowerCase();
-              if (normalizedName && records.some(existing => String(existing.nama || '').trim().toLowerCase() === normalizedName)) {
-                operationsToLog.push([opId, new Date(), actor.nama, collection, recordId, 'put']);
-                return;
-              }
-            }
-            records.push(record);
-          }
-        } else if (existingIndex >= 0) {
-          records.splice(existingIndex, 1);
-        }
-        operationsToLog.push([opId, new Date(), actor.nama, collection, recordId, action]);
+        const payload = action === 'put' ? JSON.stringify(Object.assign({}, change.record || {}, { id: recordId })) : '';
+        if (payload.length > 45000) throw new Error('Data transaksi terlalu besar.');
+        operationsToLog.push([opId, new Date(), actor.nama, date, collection, recordId, action, payload]);
+        knownOps.add(opId);
       });
 
-      Object.keys(states).forEach(key => writeCloudValue_(dataSheet, key, states[key], actor));
       if (operationsToLog.length) {
-        opsSheet.getRange(opsSheet.getLastRow() + 1, 1, operationsToLog.length, 6).setValues(operationsToLog);
+        opsSheet.getRange(opsSheet.getLastRow() + 1, 1, operationsToLog.length, 8).setValues(operationsToLog);
       }
     } finally {
       lock.releaseLock();

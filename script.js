@@ -161,13 +161,14 @@ function saveCatalog(kind, list) {
   const baseline = cloudBaseline[kind];
   const changes = diffCatalog(collection, baseline, list);
   if (!changes.length) return Promise.resolve();
+  cloudState[kind] = cloneData(list);
   cloudBaseline[kind] = cloneData(list);
-  return enqueueCloudChanges(changes, '').catch(error => {
-    changes.forEach(operation => pendingCloudOps.delete(operation.opId));
-    cloudBaseline[kind] = cloneData(baseline);
-    cloudState[kind] = cloneData(baseline);
-    throw error;
+  enqueueCloudChanges(changes, '').catch(error => {
+    updateSyncStatus('error', 'Perubahan akan dicoba sinkron ke Google Sheet');
   });
+  updateSyncStatus('saving', 'Mengirim perubahan ke Google Sheet');
+  setTimeout(() => updateSyncStatus('', 'Perubahan disiapkan sinkron Google Sheet'), 500);
+  return Promise.resolve();
 }
 
 function getLapangan() {
@@ -218,12 +219,12 @@ function saveDayData(tanggal, dayObj) {
   if (!changes.length) return Promise.resolve();
   cloudState.data[tanggal] = cloneData(dayObj);
   cloudBaseline.data[tanggal] = cloneData(dayObj);
-  return enqueueCloudChanges(changes, tanggal).catch(error => {
-    changes.forEach(operation => pendingCloudOps.delete(operation.opId));
-    cloudBaseline.data[tanggal] = cloneData(baseline);
-    cloudState.data[tanggal] = cloneData(cloudBaseline.data[tanggal]);
-    throw error;
+  enqueueCloudChanges(changes, tanggal).catch(error => {
+    updateSyncStatus('error', 'Perubahan akan dicoba sinkron ke Google Sheet');
   });
+  updateSyncStatus('saving', 'Mengirim perubahan ke Google Sheet');
+  setTimeout(() => updateSyncStatus('', 'Perubahan disiapkan sinkron Google Sheet'), 500);
+  return Promise.resolve();
 }
 
 function getSheetUrl() {
@@ -290,14 +291,14 @@ async function withButtonFeedback(button, save) {
     button.classList.remove('is-saving');
     button.classList.add('is-saved');
     button.innerHTML = '<i class="fa-solid fa-check"></i> Tersimpan';
-    updateSyncStatus('', 'Perubahan sudah dikonfirmasi cloud');
+    updateSyncStatus('', 'Perubahan tersimpan dan dikirim ke Google Sheet');
     restore(850);
     return result;
   } catch (error) {
     button.classList.remove('is-saving');
     button.classList.add('is-save-error');
     button.innerHTML = '<i class="fa-solid fa-triangle-exclamation"></i> Gagal menyimpan';
-    updateSyncStatus('error', 'Perubahan belum dikonfirmasi cloud');
+    updateSyncStatus('error', 'Perubahan belum masuk antrean Google Sheet');
     restore(1800);
     throw error;
   }

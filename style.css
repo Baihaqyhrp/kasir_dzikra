@@ -650,6 +650,24 @@ select:focus {
   min-height: 1.1em;
 }
 
+.sync-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 24px;
+  color: var(--text-secondary);
+  font-size: 0.76rem;
+  font-weight: 700;
+}
+
+.sync-status.is-saving {
+  color: var(--c-primary);
+}
+
+.sync-status.is-error {
+  color: var(--c-red);
+}
+
 .btn-submit {
   width: 100%;
   display: inline-flex;
