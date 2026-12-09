@@ -10,7 +10,8 @@ const LS_MINUMAN = 'kasir_minuman';
 const LS_DATA = 'kasir_data';
 const LS_SHEET_URL = 'kasir_sheet_url';
 const LS_SPREADSHEET_TARGET = 'kasir_spreadsheet_target';
-const DEFAULT_SHEET_URL = 'https://script.google.com/macros/s/AKfycbwgITofdr0DL_ClGqlpOYsrK4LdSK-wdv5d1P1dhlwhPZziELGFNYSjfY5YWMmqClT4/exec';
+const DEFAULT_SHEET_URL = 'https://script.google.com/macros/s/AKfycbzBY_CbkGn5nQi1iT8UCa9nOkb2aIAUF628M4Z9ElT5eD73Vlj8xPSmSYg33BoA5aaT/exec';
+const PREVIOUS_DEFAULT_SHEET_URL = 'https://script.google.com/macros/s/AKfycbwgITofdr0DL_ClGqlpOYsrK4LdSK-wdv5d1P1dhlwhPZziELGFNYSjfY5YWMmqClT4/exec';
 const HARGA_LINQ_PER_KOTAK = 21000;
 const CLOUD_TOKEN_KEY = 'kasir_cloud_session';
 
@@ -214,7 +215,10 @@ function saveDayData(tanggal, dayObj) {
   });
 }
 
-function getSheetUrl() { return localStorage.getItem(LS_SHEET_URL) || DEFAULT_SHEET_URL; }
+function getSheetUrl() {
+  const savedUrl = localStorage.getItem(LS_SHEET_URL);
+  return !savedUrl || savedUrl === PREVIOUS_DEFAULT_SHEET_URL ? DEFAULT_SHEET_URL : savedUrl;
+}
 function saveSheetUrl(url) { localStorage.setItem(LS_SHEET_URL, (url || '').trim() || DEFAULT_SHEET_URL); }
 function getSpreadsheetTarget() { return localStorage.getItem(LS_SPREADSHEET_TARGET) || ''; }
 function saveSpreadsheetTarget(raw) {
