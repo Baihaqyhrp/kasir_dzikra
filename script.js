@@ -1510,14 +1510,24 @@ async function refreshCloudDay() {
     const pendingDates = new Set(Array.from(pendingCloudOps.values()).map(operation => operation.date || ''));
     for (const date of pendingDates) await enqueueCloudChanges([], date);
     const oldCatalog = JSON.stringify([cloudState.lapangan, cloudState.minuman]);
-    await loadCloudDay(tanggalAktif);
+    const activeDate = tanggalAktif;
+    const oldDay = JSON.stringify(cloudState.data[activeDate] || emptyDayData());
+    await loadCloudDay(activeDate);
+    let catalogChanged = false;
     if (oldCatalog !== JSON.stringify([cloudState.lapangan, cloudState.minuman])) {
+      catalogChanged = true;
       renderTabelLapangan();
       renderDropdownLapangan();
       renderTabelMinumanSetting();
       renderDropdownMinuman();
     }
-    renderAllForTanggal();
+    const dayChanged = oldDay !== JSON.stringify(cloudState.data[activeDate] || emptyDayData());
+    if (dayChanged) renderAllForTanggal();
+    else if (catalogChanged) {
+      renderLiveBooking();
+      renderDropdownLapangan();
+      renderRekap();
+    }
   } catch (error) {
     if (/sesi login/i.test(error.message)) {
       sessionStorage.removeItem(CLOUD_TOKEN_KEY);
@@ -1621,7 +1631,10 @@ async function startCloudApp() {
   document.getElementById('btn-cetak').addEventListener('click', () => window.print());
   document.getElementById('fab-live').addEventListener('click', () => goToTab('live'));
   showWelcome();
-  setInterval(refreshCloudDay, 20000);
+  setInterval(refreshCloudDay, 45000);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') refreshCloudDay();
+  });
 }
 
 /* ---------------- INIT ---------------- */

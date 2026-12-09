@@ -1,7 +1,0 @@
-<?xml version='1.0' encoding='utf-8'?>
-<resources>
-    <string name="app_name">Kasir Dzikra</string>
-    <string name="title_activity_main">Kasir Dzikra</string>
-    <string name="package_name">com.baihaqy.kasirdzikra</string>
-    <string name="custom_url_scheme">com.baihaqy.kasirdzikra</string>
-</resources>

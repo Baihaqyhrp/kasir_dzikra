@@ -17,10 +17,5 @@
   "bugs": {
     "url": "https://github.com/Baihaqyhrp/kasir_dzikra/issues"
   },
-  "homepage": "https://github.com/Baihaqyhrp/kasir_dzikra#readme",
-  "dependencies": {
-    "@capacitor/android": "^8.4.1",
-    "@capacitor/cli": "^8.4.1",
-    "@capacitor/core": "^8.4.1"
-  }
+  "homepage": "https://github.com/Baihaqyhrp/kasir_dzikra#readme"
 }
