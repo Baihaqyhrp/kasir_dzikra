@@ -171,6 +171,32 @@ function saveCatalog(kind, list) {
   return Promise.resolve();
 }
 
+function deleteCatalogRecord(kind, recordId) {
+  const collection = kind === 'lapangan' ? 'lapangan' : 'minumanMaster';
+  const stateKey = kind === 'lapangan' ? 'lapangan' : 'minuman';
+  const previousList = cloneData(cloudState[stateKey]);
+  const updatedList = previousList.filter(record => record.id !== recordId);
+  if (updatedList.length === previousList.length) return Promise.resolve(false);
+
+  cloudState[stateKey] = cloneData(updatedList);
+  const opId = operationId(collection, '', 'delete', recordId);
+  pendingCloudOps.set(opId, {
+    opId,
+    collection,
+    date: '',
+    recordId,
+    action: 'delete'
+  });
+  cloudBaseline[stateKey] = cloneData(updatedList);
+
+  enqueueCloudChanges([], '').catch(error => {
+    updateSyncStatus('error', 'Penghapusan belum masuk Google Sheet');
+  });
+  updateSyncStatus('saving', 'Menghapus dari Google Sheet');
+  setTimeout(() => updateSyncStatus('', 'Penghapusan dikirim ke Google Sheet'), 500);
+  return Promise.resolve(true);
+}
+
 function getLapangan() {
   return cloudState.lapangan;
 }
@@ -433,22 +459,14 @@ function renderTabelMinumanSetting() {
       if (!target) return;
       if (!window.confirm(`Hapus minuman "${target.nama}" dari daftar?`)) return;
 
-      const previousList = cloneData(list);
-      const updated = list.filter(m => m.id !== btn.dataset.id);
-      cloudState.minuman = cloneData(updated);
+      const deleted = await deleteCatalogRecord('minuman', btn.dataset.id);
+      if (!deleted) {
+        toast('Minuman sudah tidak ada di daftar', true);
+        return;
+      }
       renderTabelMinumanSetting();
       renderDropdownMinuman();
-
-      try {
-        await saveMinuman(updated);
-        toast('Minuman dihapus dari daftar');
-      } catch (error) {
-        cloudState.minuman = cloneData(previousList);
-        cloudBaseline.minuman = cloneData(previousList);
-        renderTabelMinumanSetting();
-        renderDropdownMinuman();
-        toast('Minuman gagal dihapus dari cloud', true);
-      }
+      toast('Minuman dihapus dari daftar');
     });
   });
 }
