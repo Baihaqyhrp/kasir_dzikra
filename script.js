@@ -428,11 +428,26 @@ function renderTabelMinumanSetting() {
   `).join('');
   tbody.querySelectorAll('.btn-del').forEach(btn => {
     btn.addEventListener('click', async () => {
-      const updated = getMinuman().filter(m => m.id !== btn.dataset.id);
-      try { await saveMinuman(updated); } catch (error) { toast('Minuman gagal dihapus dari cloud', true); return; }
+      const target = list.find(m => m.id === btn.dataset.id);
+      if (!target) return;
+      if (!window.confirm(`Hapus minuman "${target.nama}" dari daftar?`)) return;
+
+      const previousList = cloneData(list);
+      const updated = list.filter(m => m.id !== btn.dataset.id);
+      cloudState.minuman = cloneData(updated);
       renderTabelMinumanSetting();
       renderDropdownMinuman();
-      toast('Minuman dihapus');
+
+      try {
+        await saveMinuman(updated);
+        toast('Minuman dihapus dari daftar');
+      } catch (error) {
+        cloudState.minuman = cloneData(previousList);
+        cloudBaseline.minuman = cloneData(previousList);
+        renderTabelMinumanSetting();
+        renderDropdownMinuman();
+        toast('Minuman gagal dihapus dari cloud', true);
+      }
     });
   });
 }
@@ -1027,10 +1042,47 @@ async function catatMinumanCepat(minumanId, card = null) {
     card.classList.add('is-tapped');
   }
 
+  const tbody = document.querySelector('#tabel-minuman-jual tbody');
+  const emptyMsg = document.getElementById('empty-minuman');
+  if (tbody) {
+    if (emptyMsg) emptyMsg.style.display = 'none';
+    const row = document.createElement('tr');
+    row.innerHTML = `
+      <td>${escapeHtml(sale.jam)}</td>
+      <td>${escapeHtml(sale.nama)}</td>
+      <td>1x</td>
+      <td><span class="pill-kasir">${escapeHtml(sale.kasir || '-')}</span></td>
+      <td>${fmtRupiah(sale.total)}</td>
+      <td><button class="btn-del" data-id="${escapeHtml(sale.id)}"><i class="fa-solid fa-trash"></i></button></td>
+    `;
+    tbody.prepend(row);
+    const newDeleteButton = row.querySelector('.btn-del');
+    newDeleteButton?.addEventListener('click', async () => {
+      const d = getDayData(tanggalAktif);
+      d.minuman = d.minuman.filter(s => s.id !== sale.id);
+      try {
+        await saveDayData(tanggalAktif, d);
+        row.remove();
+        const jumlahEl = document.getElementById('jumlah-minuman');
+        if (jumlahEl) {
+          const current = Number(String(jumlahEl.textContent).match(/\d+/)?.[0] || 0);
+          jumlahEl.textContent = Math.max(0, current - 1) + ' transaksi';
+        }
+        renderPenjualanMinuman();
+        toast('Penjualan dihapus');
+      } catch (error) {
+        toast('Penjualan belum bisa dihapus dari cloud', true);
+      }
+    });
+    const jumlahEl = document.getElementById('jumlah-minuman');
+    if (jumlahEl) {
+      const current = Number(String(jumlahEl.textContent).match(/\d+/)?.[0] || 0);
+      jumlahEl.textContent = (current + 1) + ' transaksi';
+    }
+  }
+
   try {
     await saveDayData(tanggalAktif, day);
-    const tbody = document.querySelector('#tabel-minuman-jual tbody');
-    if (tbody) renderPenjualanMinuman();
   } catch (error) {
     day.minuman = day.minuman.filter(s => s.id !== sale.id);
     renderPenjualanMinuman();
