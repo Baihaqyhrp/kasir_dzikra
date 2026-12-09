@@ -143,14 +143,20 @@
 
   function setupEmployeeAccounts() {
     const props = PropertiesService.getScriptProperties();
-    if (props.getProperty(USERS_PROP)) throw new Error('Akun sudah disiapkan. Hapus KASIR_USERS terlebih dahulu untuk mengatur ulang.');
     const raw = props.getProperty(INITIAL_USERS_PROP);
     if (!raw) throw new Error('Isi Script Property KASIR_INITIAL_USERS terlebih dahulu.');
 
     const initialUsers = JSON.parse(raw);
     if (!Array.isArray(initialUsers) || !initialUsers.length) throw new Error('Daftar karyawan harus berupa array yang tidak kosong.');
-    const secret = Utilities.getUuid() + Utilities.getUuid() + Utilities.getUuid();
-    const users = {};
+    let secret = props.getProperty(AUTH_SECRET_PROP);
+    if (!secret) secret = Utilities.getUuid() + Utilities.getUuid() + Utilities.getUuid();
+
+    let users = {};
+    try {
+      users = JSON.parse(props.getProperty(USERS_PROP) || '{}');
+    } catch (_) {
+      users = {};
+    }
     initialUsers.forEach(user => {
       const username = String(user.username || '').trim().toLowerCase();
       const password = String(user.password || '');
@@ -158,7 +164,6 @@
       if (!/^[a-z0-9._-]{3,40}$/.test(username) || password.length < 9 || !nama) {
         throw new Error('Setiap akun perlu username valid, nama, dan password minimal 9 karakter.');
       }
-      if (users[username]) throw new Error('Username duplikat: ' + username);
       const salt = Utilities.getUuid();
       users[username] = { nama: nama, salt: salt, hash: hashPassword_(password, salt, secret) };
     });
@@ -166,7 +171,7 @@
     props.setProperty(AUTH_SECRET_PROP, secret);
     props.setProperty(USERS_PROP, JSON.stringify(users));
     props.deleteProperty(INITIAL_USERS_PROP);
-    return 'Akun karyawan berhasil disiapkan. Hapus deployment lama dan deploy versi baru.';
+    return 'Akun karyawan berhasil ditambah atau diperbarui. Deploy versi baru jika backend berubah.';
   }
 
   function loginEmployee_(usernameValue, passwordValue) {

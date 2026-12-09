@@ -15,7 +15,7 @@
 
 Ganti nilai password placeholder langsung di Script Properties dengan password pilihan Anda (minimal 9 karakter). Jangan masukkan password ke file source atau commit.
 
-5. Pilih fungsi `setupEmployeeAccounts` di editor Apps Script dan klik **Run**. Setujui izin yang diminta. Fungsi ini menyimpan hash password, membuat kunci autentikasi, lalu menghapus property awal yang berisi password.
+5. Pilih fungsi `setupEmployeeAccounts` di editor Apps Script dan klik **Run**. Setujui izin yang diminta. Fungsi ini menyimpan hash password, membuat kunci autentikasi bila belum ada, lalu menghapus property awal yang berisi password. Fungsi ini aman dijalankan ulang untuk memperbarui password akun `kasir`; jangan gunakan kembali property lama setelah proses selesai.
 6. Pilih **Deploy > New deployment > Web app**. Set **Execute as: Me** dan **Who has access: Anyone**, lalu deploy. Endpoint publik hanya mengizinkan operasi data setelah login dan memverifikasi token bertanda tangan. Jangan membagikan Script Properties atau kode akun.
 
 Jika URL deployment berbeda dari URL yang sudah dipakai aplikasi, ubah URL Apps Script di `DEFAULT_SHEET_URL` pada `script.js` dan `www/script.js` sebelum membangun aplikasi. Jika memperbarui deployment lama, gunakan **Manage deployments > Edit > New version** agar URL tetap sama.
