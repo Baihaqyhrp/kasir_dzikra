@@ -354,6 +354,53 @@ body::after {
   transition: transform 0.28s ease, box-shadow 0.28s ease, border-color 0.28s ease;
 }
 
+.history-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.btn-history-clear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 34px;
+  padding: 7px 10px;
+  border: 1px solid #fecaca;
+  border-radius: 8px;
+  background: #fff1f2;
+  color: #9f1239;
+  font-family: var(--font-body);
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.btn-history-clear:hover {
+  border-color: #e11d48;
+  background: #ffe4e6;
+}
+
+.btn-history-clear:disabled {
+  cursor: wait;
+  opacity: 0.68;
+}
+
+.btn-history-clear--teal,
+.btn-history-clear--red {
+  border-color: #fecaca;
+}
+
+@media (max-width: 520px) {
+  .history-actions {
+    width: 100%;
+    justify-content: space-between;
+  }
+}
+
 .card:hover {
   transform: translateY(-2px);
   border-color: var(--border-blue);
@@ -941,11 +988,29 @@ td button:hover,
   font-weight: 700;
   font-size: 0.8rem;
   cursor: pointer;
-  transition: var(--transition);
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  transition: transform 0.12s ease, filter 0.12s ease, box-shadow 0.12s ease;
 }
 
 .minuman-summary button:hover {
   filter: brightness(0.94);
+}
+
+.minuman-summary button:active,
+.minuman-summary button.is-tapped {
+  transform: translateY(1px) scale(0.97);
+  filter: brightness(0.92);
+  box-shadow: inset 0 2px 6px rgba(15, 23, 42, 0.18);
+}
+
+.minuman-summary button.is-tapped .msc-tap {
+  transform: scale(1.28) rotate(90deg);
+}
+
+.minuman-summary button[data-busy="true"] {
+  cursor: progress;
 }
 
 /* ================= PENGELUARAN STATS ================= */

@@ -13,7 +13,7 @@
    - Stale While Revalidate untuk font CDN
    ====================================================== */
 
-const CACHE_VERSION = 'kasir-v6';
+const CACHE_VERSION = 'kasir-v8';
 const CACHE_ASSETS = `${CACHE_VERSION}-assets`;
 const CACHE_API = `${CACHE_VERSION}-api`;
 const CACHE_IMAGES = `${CACHE_VERSION}-images`;

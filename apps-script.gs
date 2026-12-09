@@ -382,8 +382,7 @@
       if (action === 'load') return jsonResponse_({ status: 'ok', state: readCloudState_(String(payload.date || '')), serverTime: new Date().toISOString() });
       if (action === 'mutate') {
         commitCloudChanges_(payload.changes, actor, false);
-        const state = readCloudState_(String(payload.date || ''));
-        return jsonResponse_({ status: 'ok', state: state });
+        return jsonResponse_({ status: 'ok', acknowledged: true, serverTime: new Date().toISOString() });
       }
       if (action === 'migrate') {
         const changes = migrationChanges_(payload.legacy || {});

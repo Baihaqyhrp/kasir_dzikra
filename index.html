@@ -140,7 +140,10 @@
         <div class="card list-card">
           <div class="list-card__head">
             <h2>Booking GOR Hari Ini</h2>
-            <span class="badge" id="jumlah-transaksi">0 booking</span>
+            <div class="history-actions">
+              <span class="badge" id="jumlah-transaksi">0 booking</span>
+              <button type="button" class="btn-history-clear" id="btn-hapus-semua-booking"><i class="fa-solid fa-trash-can"></i> Hapus semua</button>
+            </div>
           </div>
           <div class="table-wrap">
             <table id="tabel-transaksi">
@@ -206,7 +209,10 @@
         <div class="card list-card">
           <div class="list-card__head">
             <h2>Riwayat Penjualan Minuman</h2>
-            <span class="badge badge--teal" id="jumlah-minuman">0 transaksi</span>
+            <div class="history-actions">
+              <span class="badge badge--teal" id="jumlah-minuman">0 transaksi</span>
+              <button type="button" class="btn-history-clear btn-history-clear--teal" id="btn-hapus-semua-minuman"><i class="fa-solid fa-trash-can"></i> Hapus semua</button>
+            </div>
           </div>
           <div class="table-wrap">
             <table id="tabel-minuman-jual">
@@ -255,7 +261,10 @@
         <div class="card list-card">
           <div class="list-card__head">
             <h2>Pengeluaran Hari Ini</h2>
-            <span class="badge badge--red" id="jumlah-pengeluaran">0 item</span>
+            <div class="history-actions">
+              <span class="badge badge--red" id="jumlah-pengeluaran">0 item</span>
+              <button type="button" class="btn-history-clear btn-history-clear--red" id="btn-hapus-semua-pengeluaran"><i class="fa-solid fa-trash-can"></i> Hapus semua</button>
+            </div>
           </div>
           <div class="expense-stats">
             <span class="badge badge--blue"><i class="fa-solid fa-futbol"></i> GOR: <b id="stat-pengeluaran-gor">Rp 0</b></span>

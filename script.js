@@ -65,12 +65,23 @@ function apiUrl() {
 async function cloudRequest(action, data = {}, publicRequest = false) {
   const body = Object.assign({ action }, data);
   if (!publicRequest) body.token = cloudToken;
-  const response = await fetch(apiUrl(), {
-    method: 'POST',
-    mode: 'cors',
-    headers: { 'Content-Type': 'text/plain;charset=UTF-8', 'Accept': 'application/json' },
-    body: JSON.stringify(body)
-  });
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 12000);
+  let response;
+  try {
+    response = await fetch(apiUrl(), {
+      method: 'POST',
+      mode: 'cors',
+      headers: { 'Content-Type': 'text/plain;charset=UTF-8', 'Accept': 'application/json' },
+      body: JSON.stringify(body),
+      signal: controller.signal
+    });
+  } catch (error) {
+    if (error.name === 'AbortError') throw new Error('Server tidak merespons dalam 12 detik. Coba lagi.');
+    throw error;
+  } finally {
+    clearTimeout(timeoutId);
+  }
   const text = await response.text();
   let result;
   try { result = text ? JSON.parse(text) : {}; } catch (_) { throw new Error('Respons server tidak valid. Periksa URL dan deployment Apps Script.'); }
@@ -120,9 +131,8 @@ function enqueueCloudChanges(changes, date) {
   const task = cloudWriteQueue.then(async () => {
     let batch;
     while ((batch = Array.from(pendingCloudOps.values()).filter(operation => (operation.date || '') === (date || '')).slice(0, 200)).length) {
-      const result = await cloudRequest('mutate', { date: date || '', changes: batch });
+      await cloudRequest('mutate', { date: date || '', changes: batch });
       batch.forEach(operation => pendingCloudOps.delete(operation.opId));
-      applyCloudResponse(result.state || {}, date);
     }
   });
   cloudWriteQueue = task.catch(() => {});
@@ -206,6 +216,7 @@ function saveDayData(tanggal, dayObj) {
     });
   });
   if (!changes.length) return Promise.resolve();
+  cloudState.data[tanggal] = cloneData(dayObj);
   cloudBaseline.data[tanggal] = cloneData(dayObj);
   return enqueueCloudChanges(changes, tanggal).catch(error => {
     changes.forEach(operation => pendingCloudOps.delete(operation.opId));
@@ -240,6 +251,24 @@ function toast(msg, isError = false) {
   setTimeout(() => el.remove(), 2400);
 }
 
+async function updateSyncStatus(state, message) {
+  let status = document.getElementById('sync-status');
+  if (!status) {
+    status = document.createElement('span');
+    status.id = 'sync-status';
+    status.className = 'sync-status';
+    const header = document.querySelector('.topbar__date');
+    if (header) header.parentNode.insertBefore(status, header.nextSibling);
+  }
+  status.className = 'sync-status' + (state ? ' is-' + state : '');
+  status.innerHTML = state === 'saving'
+    ? '<i class="fa-solid fa-spinner fa-spin"></i> Menyimpan cloud'
+    : state === 'error'
+      ? '<i class="fa-solid fa-triangle-exclamation"></i> Belum tersimpan'
+      : '<i class="fa-solid fa-cloud-check"></i> Cloud tersimpan';
+  status.title = message || status.textContent;
+}
+
 async function withButtonFeedback(button, save) {
   if (!button) return save();
   const originalHtml = button.innerHTML;
@@ -252,6 +281,7 @@ async function withButtonFeedback(button, save) {
   }, delay);
 
   button.disabled = true;
+  updateSyncStatus('saving', 'Mengirim perubahan ke database cloud');
   button.classList.remove('is-saved', 'is-save-error');
   button.classList.add('is-saving');
   button.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Menyimpan...';
@@ -260,12 +290,14 @@ async function withButtonFeedback(button, save) {
     button.classList.remove('is-saving');
     button.classList.add('is-saved');
     button.innerHTML = '<i class="fa-solid fa-check"></i> Tersimpan';
-    restore(1200);
+    updateSyncStatus('', 'Perubahan sudah dikonfirmasi cloud');
+    restore(850);
     return result;
   } catch (error) {
     button.classList.remove('is-saving');
     button.classList.add('is-save-error');
     button.innerHTML = '<i class="fa-solid fa-triangle-exclamation"></i> Gagal menyimpan';
+    updateSyncStatus('error', 'Perubahan belum dikonfirmasi cloud');
     restore(1800);
     throw error;
   }
@@ -597,6 +629,54 @@ function syncDurasiChips() {
   });
 }
 
+async function hapusSemuaRiwayat(collection, label, buttonId, renderCallback) {
+  const day = getDayData(tanggalAktif);
+  const count = Array.isArray(day[collection]) ? day[collection].length : 0;
+  if (!count) {
+    toast(`Tidak ada ${label} untuk dihapus`, true);
+    return;
+  }
+  const confirmed = window.confirm(`Hapus semua ${count} ${label} pada tanggal ${tanggalAktif}?`);
+  if (!confirmed) return;
+
+  const button = document.getElementById(buttonId);
+  if (button) {
+    button.disabled = true;
+    button.classList.add('is-clearing');
+    button.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Menghapus...';
+  }
+
+  try {
+    const updatedDay = Object.assign({}, day, { [collection]: [] });
+    await saveDayData(tanggalAktif, updatedDay);
+    cloudState.data[tanggalAktif] = updatedDay;
+    cloudBaseline.data[tanggalAktif] = cloneData(updatedDay);
+    renderCallback();
+    if (collection === 'transaksi') {
+      renderLiveBooking();
+      validateSlotPreview();
+    }
+    toast(`Semua ${label} di tanggal ini dihapus`);
+  } catch (error) {
+    toast(`Gagal menghapus ${label} dari cloud`, true);
+  } finally {
+    if (button) {
+      button.disabled = false;
+      button.classList.remove('is-clearing');
+      button.innerHTML = '<i class="fa-solid fa-trash-can"></i> Hapus semua';
+    }
+  }
+}
+
+function initHapusSemuaRiwayat() {
+  document.getElementById('btn-hapus-semua-booking')?.addEventListener('click', () =>
+    hapusSemuaRiwayat('transaksi', 'booking', 'btn-hapus-semua-booking', renderTransaksi));
+  document.getElementById('btn-hapus-semua-minuman')?.addEventListener('click', () =>
+    hapusSemuaRiwayat('minuman', 'penjualan minuman', 'btn-hapus-semua-minuman', renderPenjualanMinuman));
+  document.getElementById('btn-hapus-semua-pengeluaran')?.addEventListener('click', () =>
+    hapusSemuaRiwayat('pengeluaran', 'pengeluaran', 'btn-hapus-semua-pengeluaran', renderPengeluaran));
+}
+
 function renderTransaksi() {
   const day = getDayData(tanggalAktif);
   const tbody = document.querySelector('#tabel-transaksi tbody');
@@ -901,10 +981,16 @@ function initFormMinuman() {
   });
 }
 
-async function catatMinumanCepat(minumanId) {
+async function catatMinumanCepat(minumanId, card = null) {
+  if (card?.dataset.busy === 'true') return;
+  if (card) card.dataset.busy = 'true';
+
   const list = getMinuman();
   const m = list.find(x => x.id === minumanId);
-  if (!m) return;
+  if (!m) {
+    if (card) card.dataset.busy = 'false';
+    return;
+  }
   const kasirBtn = document.querySelector('#kasir-toggle-minuman .pay-btn.active');
   const shift = kasirBtn ? kasirBtn.dataset.kasir : 'Admin Siang';
   const kasir = `${shift} · ${currentUser.nama}`;
@@ -913,10 +999,9 @@ async function catatMinumanCepat(minumanId) {
     toast('Harga minuman tidak valid', true);
     return;
   }
-  try {
-    const day = getDayData(tanggalAktif);
-    if (!Array.isArray(day.minuman)) day.minuman = [];
-    day.minuman.push({
+  const day = getDayData(tanggalAktif);
+  if (!Array.isArray(day.minuman)) day.minuman = [];
+  const sale = {
       id: uid(),
       jam: jamSekarang(),
       minumanId,
@@ -926,13 +1011,37 @@ async function catatMinumanCepat(minumanId) {
       kasir,
       petugas: currentUser.nama,
       total: hargaSatuan
-    });
+  };
+  day.minuman.push(sale);
+
+  if (card) {
+    const qtyEl = card.querySelector('.msc-qty');
+    const totalEl = card.querySelector('.msc-total');
+    const oldQty = Number(qtyEl?.textContent) || 0;
+    const sales = day.minuman.filter(s => s.minumanId === minumanId);
+    const optimisticTotal = sales.reduce((sum, s) => sum + Number(s.total || 0), 0);
+    if (qtyEl) qtyEl.textContent = String(oldQty + 1);
+    if (totalEl) totalEl.textContent = fmtRupiah(optimisticTotal);
+    card.classList.remove('is-tapped');
+    void card.offsetWidth;
+    card.classList.add('is-tapped');
+  }
+
+  try {
     await saveDayData(tanggalAktif, day);
+    const tbody = document.querySelector('#tabel-minuman-jual tbody');
+    if (tbody) renderPenjualanMinuman();
   } catch (error) {
+    day.minuman = day.minuman.filter(s => s.id !== sale.id);
+    renderPenjualanMinuman();
     toast('Penjualan gagal disimpan. Periksa penyimpanan perangkat lalu coba lagi.', true);
+    if (card) card.dataset.busy = 'false';
     return;
   }
-  renderPenjualanMinuman();
+
+  setTimeout(() => {
+    if (card) card.dataset.busy = 'false';
+  }, 220);
   toast('+1 ' + m.nama + ' tercatat');
 }
 
@@ -992,7 +1101,7 @@ function renderPenjualanMinuman() {
   }).join('');
 
   summaryEl.querySelectorAll('.minuman-summary-card').forEach(card => {
-    card.addEventListener('click', () => catatMinumanCepat(card.dataset.id));
+    card.addEventListener('click', () => catatMinumanCepat(card.dataset.id, card));
   });
 }
 
@@ -1646,6 +1755,7 @@ async function startCloudApp() {
   initFormSheets();
   initBtnTestSheets();
   initBtnKirimSheets();
+  initHapusSemuaRiwayat();
   renderDropdownLapangan();
   renderTabelLapangan();
   renderDropdownMinuman();
@@ -1663,7 +1773,7 @@ async function startCloudApp() {
   document.getElementById('btn-cetak').addEventListener('click', () => window.print());
   document.getElementById('fab-live').addEventListener('click', () => goToTab('live'));
   showWelcome();
-  setInterval(refreshCloudDay, 45000);
+  setInterval(refreshCloudDay, 60000);
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') refreshCloudDay();
   });
