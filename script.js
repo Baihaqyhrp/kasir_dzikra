@@ -240,6 +240,37 @@ function toast(msg, isError = false) {
   setTimeout(() => el.remove(), 2400);
 }
 
+async function withButtonFeedback(button, save) {
+  if (!button) return save();
+  const originalHtml = button.innerHTML;
+  const wasDisabled = button.disabled;
+  const restore = delay => setTimeout(() => {
+    if (!button.isConnected) return;
+    button.innerHTML = originalHtml;
+    button.disabled = wasDisabled;
+    button.classList.remove('is-saving', 'is-saved', 'is-save-error');
+  }, delay);
+
+  button.disabled = true;
+  button.classList.remove('is-saved', 'is-save-error');
+  button.classList.add('is-saving');
+  button.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Menyimpan...';
+  try {
+    const result = await save();
+    button.classList.remove('is-saving');
+    button.classList.add('is-saved');
+    button.innerHTML = '<i class="fa-solid fa-check"></i> Tersimpan';
+    restore(1200);
+    return result;
+  } catch (error) {
+    button.classList.remove('is-saving');
+    button.classList.add('is-save-error');
+    button.innerHTML = '<i class="fa-solid fa-triangle-exclamation"></i> Gagal menyimpan';
+    restore(1800);
+    throw error;
+  }
+}
+
 /* ---------------- TABS ---------------- */
 function initTabs() {
   document.querySelectorAll('.tab-btn').forEach(btn => {
@@ -330,7 +361,8 @@ function initFormLapangan() {
     if (!nama || harga < 0) return;
     const list = getLapangan();
     list.push({ id: uid(), nama, harga });
-    try { await saveLapangan(list); } catch (error) { toast('Lapangan gagal disimpan ke cloud', true); return; }
+    const button = e.currentTarget.querySelector('[type="submit"]');
+    try { await withButtonFeedback(button, () => saveLapangan(list)); } catch (error) { toast('Lapangan gagal disimpan ke cloud', true); return; }
     e.target.reset();
     renderTabelLapangan();
     renderDropdownLapangan();
@@ -392,7 +424,8 @@ function initFormMinumanSetting() {
     const harga = ribuan * 1000;
     const list = getMinuman();
     list.push({ id: uid(), nama, harga });
-    try { await saveMinuman(list); } catch (error) { toast('Minuman gagal disimpan ke cloud', true); return; }
+    const button = e.currentTarget.querySelector('[type="submit"]');
+    try { await withButtonFeedback(button, () => saveMinuman(list)); } catch (error) { toast('Minuman gagal disimpan ke cloud', true); return; }
     e.target.reset();
     previewEl.textContent = 'Ketik angka untuk melihat konversi →';
     renderTabelMinumanSetting();
@@ -537,7 +570,8 @@ function initFormTransaksi() {
       petugas: currentUser.nama,
       total
     });
-    try { await saveDayData(tanggalAktif, day); } catch (error) { toast('Booking belum tersimpan di cloud. Coba lagi.', true); return; }
+    const button = e.currentTarget.querySelector('[type="submit"]');
+    try { await withButtonFeedback(button, () => saveDayData(tanggalAktif, day)); } catch (error) { toast('Booking belum tersimpan di cloud. Coba lagi.', true); return; }
 
     e.target.reset();
     document.querySelectorAll('.pay-btn[data-metode]').forEach(b => b.classList.remove('active'));
@@ -838,7 +872,6 @@ function initFormMinuman() {
     }
 
     const submitButton = e.currentTarget.querySelector('[type="submit"]');
-    submitButton.disabled = true;
     try {
       const day = getDayData(tanggalAktif);
       if (!Array.isArray(day.minuman)) day.minuman = [];
@@ -853,12 +886,10 @@ function initFormMinuman() {
         petugas: currentUser.nama,
         total
       });
-      await saveDayData(tanggalAktif, day);
+      await withButtonFeedback(submitButton, () => saveDayData(tanggalAktif, day));
     } catch (error) {
       toast('Penjualan gagal disimpan. Periksa penyimpanan perangkat lalu coba lagi.', true);
       return;
-    } finally {
-      submitButton.disabled = false;
     }
 
     document.getElementById('input-jumlah-minuman').value = 1;
@@ -986,7 +1017,8 @@ function initFormPengeluaran() {
     }
     const day = getDayData(tanggalAktif);
     day.pengeluaran.push({ id: uid(), jam: jamSekarang(), kategori, keterangan: ket, jumlah, kasir: currentUser.nama });
-    try { await saveDayData(tanggalAktif, day); } catch (error) { toast('Pengeluaran belum tersimpan di cloud. Coba lagi.', true); return; }
+    const button = e.currentTarget.querySelector('[type="submit"]');
+    try { await withButtonFeedback(button, () => saveDayData(tanggalAktif, day)); } catch (error) { toast('Pengeluaran belum tersimpan di cloud. Coba lagi.', true); return; }
     document.getElementById('input-ket-pengeluaran').value = '';
     document.getElementById('input-jumlah-pengeluaran').value = '';
     renderPengeluaran();

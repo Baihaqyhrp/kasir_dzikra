@@ -631,6 +631,21 @@ select:focus {
   transform: translateY(0);
 }
 
+.btn-submit.is-saving {
+  cursor: wait;
+  opacity: 0.8;
+}
+
+.btn-submit.is-saved {
+  background: #0f766e;
+  box-shadow: 0 7px 20px rgba(15, 118, 110, 0.24);
+}
+
+.btn-submit.is-save-error {
+  background: var(--c-red);
+  box-shadow: 0 7px 20px rgba(225, 29, 72, 0.24);
+}
+
 .btn-submit--teal {
   background: linear-gradient(135deg, #0369a1, #0284c7, #06b6d4);
   box-shadow: 0 7px 20px var(--c-minuman-glow);
