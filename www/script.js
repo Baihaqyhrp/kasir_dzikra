@@ -1,12 +1,9 @@
 /* ======================================================
-   KASIR DZIKRA SPORT CENTER
-   Data disimpan di localStorage browser (per perangkat).
-   Struktur:
-   kasir_lapangan   -> [{id,nama,harga}]
-   kasir_minuman    -> [{id,nama,harga}]  (harga = harga per satuan/pcs)
-   kasir_data       -> { "2026-07-06": { transaksi:[...], pengeluaran:[...], minuman:[...] } }
-   kasir_sheet_url  -> "https://script.google.com/macros/s/xxx/exec"
-   ====================================================== */
+  KASIR DZIKRA SPORT CENTER
+  Data bisnis utama disimpan di Google Sheets melalui
+  Apps Script. Cache aktif hanya berada di memori.
+  localStorage data lama dibaca satu kali saat migrasi.
+  ====================================================== */
 
 const LS_LAPANGAN = 'kasir_lapangan';
 const LS_MINUMAN = 'kasir_minuman';
@@ -14,6 +11,8 @@ const LS_DATA = 'kasir_data';
 const LS_SHEET_URL = 'kasir_sheet_url';
 const LS_SPREADSHEET_TARGET = 'kasir_spreadsheet_target';
 const DEFAULT_SHEET_URL = 'https://script.google.com/macros/s/AKfycbwgITofdr0DL_ClGqlpOYsrK4LdSK-wdv5d1P1dhlwhPZziELGFNYSjfY5YWMmqClT4/exec';
+const HARGA_LINQ_PER_KOTAK = 21000;
+const CLOUD_TOKEN_KEY = 'kasir_cloud_session';
 
 const JAM_BUKA = 8;   // 08:00
 const JAM_TUTUP = 24; // slot terakhir mulai jam 24:00 (tengah malam, selesai 01:00)
@@ -26,7 +25,7 @@ const todayStr = () => {
   return new Date(d - off).toISOString().slice(0, 10);
 };
 const jamSekarang = () => new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
-const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+const uid = () => globalThis.crypto && crypto.randomUUID ? crypto.randomUUID() : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
 
 function addDays(dateStr, n) {
   const d = new Date(dateStr + 'T00:00:00');
@@ -42,70 +41,177 @@ function fmtDurasi(jam) {
 }
 
 /* ---------------- STORAGE HELPERS ---------------- */
+let cloudToken = '';
+let currentUser = null;
+let cloudState = { lapangan: [], minuman: [], data: {} };
+let cloudBaseline = { lapangan: [], minuman: [], data: {} };
+let pendingCloudOps = new Map();
+let cloudWriteQueue = Promise.resolve();
+let cloudReady = false;
+
+function cloneData(value) {
+  return JSON.parse(JSON.stringify(value));
+}
+
+function emptyDayData() {
+  return { transaksi: [], pengeluaran: [], minuman: [] };
+}
+
+function apiUrl() {
+  return getSheetUrl();
+}
+
+async function cloudRequest(action, data = {}, publicRequest = false) {
+  const body = Object.assign({ action }, data);
+  if (!publicRequest) body.token = cloudToken;
+  const response = await fetch(apiUrl(), {
+    method: 'POST',
+    mode: 'cors',
+    headers: { 'Content-Type': 'text/plain;charset=UTF-8', 'Accept': 'application/json' },
+    body: JSON.stringify(body)
+  });
+  const text = await response.text();
+  let result;
+  try { result = text ? JSON.parse(text) : {}; } catch (_) { throw new Error('Respons server tidak valid. Periksa URL dan deployment Apps Script.'); }
+  if (!response.ok || result.status !== 'ok') throw new Error(result.message || 'Sinkronisasi cloud gagal.');
+  return result;
+}
+
+function operationId(collection, date, action, id) {
+  return [collection, date || 'master', action, id].join(':');
+}
+
+function applyCloudOperation(state, operation) {
+  const isCatalog = operation.collection === 'lapangan' || operation.collection === 'minumanMaster';
+  let records;
+  if (isCatalog) {
+    const key = operation.collection === 'lapangan' ? 'lapangan' : 'minuman';
+    records = state[key];
+  } else {
+    if (!state.data[operation.date]) state.data[operation.date] = emptyDayData();
+    records = state.data[operation.date][operation.collection];
+  }
+  const index = records.findIndex(record => String(record.id) === String(operation.recordId));
+  if (operation.action === 'delete') {
+    if (index >= 0) records.splice(index, 1);
+  } else if (index < 0) {
+    records.push(operation.record);
+  }
+}
+
+function applyCloudResponse(result, date) {
+  cloudBaseline.lapangan = cloneData(result.lapangan || []);
+  cloudBaseline.minuman = cloneData(result.minuman || []);
+  cloudState.lapangan = cloneData(result.lapangan || []);
+  cloudState.minuman = cloneData(result.minuman || []);
+  if (date) {
+    const day = result.data && result.data[date] ? result.data[date] : emptyDayData();
+    cloudBaseline.data[date] = cloneData(day);
+    cloudState.data[date] = cloneData(day);
+  }
+  pendingCloudOps.forEach(operation => applyCloudOperation(cloudState, operation));
+}
+
+function enqueueCloudChanges(changes, date) {
+  changes.forEach(operation => pendingCloudOps.set(operation.opId, operation));
+  if (!Array.from(pendingCloudOps.values()).some(operation => (operation.date || '') === (date || ''))) return Promise.resolve();
+
+  const task = cloudWriteQueue.then(async () => {
+    let batch;
+    while ((batch = Array.from(pendingCloudOps.values()).filter(operation => (operation.date || '') === (date || '')).slice(0, 200)).length) {
+      const result = await cloudRequest('mutate', { date: date || '', changes: batch });
+      batch.forEach(operation => pendingCloudOps.delete(operation.opId));
+      applyCloudResponse(result.state || {}, date);
+    }
+  });
+  cloudWriteQueue = task.catch(() => {});
+  return task;
+}
+
+function diffCatalog(collection, previous, next) {
+  const previousById = new Map(previous.map(record => [String(record.id), record]));
+  const nextById = new Map(next.map(record => [String(record.id), record]));
+  const changes = [];
+  nextById.forEach((record, id) => {
+    if (!previousById.has(id)) {
+      changes.push({ opId: operationId(collection, '', 'put', id), collection, date: '', recordId: id, action: 'put', record });
+    }
+  });
+  previousById.forEach((record, id) => {
+    if (!nextById.has(id)) {
+      changes.push({ opId: operationId(collection, '', 'delete', id), collection, date: '', recordId: id, action: 'delete' });
+    }
+  });
+  return changes;
+}
+
+function saveCatalog(kind, list) {
+  const collection = kind === 'lapangan' ? 'lapangan' : 'minumanMaster';
+  const baseline = cloudBaseline[kind];
+  const changes = diffCatalog(collection, baseline, list);
+  if (!changes.length) return Promise.resolve();
+  cloudBaseline[kind] = cloneData(list);
+  return enqueueCloudChanges(changes, '').catch(error => {
+    changes.forEach(operation => pendingCloudOps.delete(operation.opId));
+    cloudBaseline[kind] = cloneData(baseline);
+    cloudState[kind] = cloneData(baseline);
+    throw error;
+  });
+}
+
 function getLapangan() {
-  const raw = localStorage.getItem(LS_LAPANGAN);
-  if (raw) return JSON.parse(raw);
-  const def = [
-    { id: uid(), nama: 'Futsal 1', harga: 80000 },
-    { id: uid(), nama: 'Futsal 2', harga: 60000 },
-    { id: uid(), nama: 'Badminton 1', harga: 20000 },
-    { id: uid(), nama: 'Badminton 2', harga: 20000 },
-    { id: uid(), nama: 'Badminton 3', harga: 20000 }
-  ];
-  localStorage.setItem(LS_LAPANGAN, JSON.stringify(def));
-  return def;
+  return cloudState.lapangan;
 }
 function saveLapangan(list) {
-  localStorage.setItem(LS_LAPANGAN, JSON.stringify(list));
+  return saveCatalog('lapangan', list);
 }
 
 function getMinuman() {
-  const raw = localStorage.getItem(LS_MINUMAN);
-  let list;
-  if (raw) {
-    list = JSON.parse(raw);
-    // migrasi data lama: hapus konsep kotak/satuan, sisakan harga tunggal per satuan
-    let migrated = false;
-    list = list.map(m => {
-      if (m.satuan !== undefined || m.hargaKotak !== undefined || m.hargaSatuan !== undefined) {
-        migrated = true;
-        const harga = m.harga || m.hargaSatuan || m.hargaKotak || 0;
-        return { id: m.id, nama: m.nama, harga };
-      }
-      return m;
-    });
-    if (migrated) saveMinuman(list);
-  } else {
-    list = [
-      { id: uid(), nama: 'Teh Pucuk', harga: 5000 },
-      { id: uid(), nama: 'Aqua', harga: 4000 },
-      { id: uid(), nama: 'Linq', harga: 5000 }
-    ];
-    localStorage.setItem(LS_MINUMAN, JSON.stringify(list));
-  }
-  return list;
+  return cloudState.minuman;
 }
 function saveMinuman(list) {
-  localStorage.setItem(LS_MINUMAN, JSON.stringify(list));
+  return saveCatalog('minuman', list);
 }
 
 function getAllData() {
-  const raw = localStorage.getItem(LS_DATA);
-  return raw ? JSON.parse(raw) : {};
+  return cloudState.data;
 }
 function saveAllData(data) {
-  localStorage.setItem(LS_DATA, JSON.stringify(data));
+  cloudState.data = data;
 }
 function getDayData(tanggal) {
   const all = getAllData();
-  if (!all[tanggal]) all[tanggal] = { transaksi: [], pengeluaran: [], minuman: [] };
+  if (!all[tanggal]) all[tanggal] = emptyDayData();
   if (!all[tanggal].minuman) all[tanggal].minuman = [];
+  if (!all[tanggal].transaksi) all[tanggal].transaksi = [];
+  if (!all[tanggal].pengeluaran) all[tanggal].pengeluaran = [];
   return all[tanggal];
 }
 function saveDayData(tanggal, dayObj) {
-  const all = getAllData();
-  all[tanggal] = dayObj;
-  saveAllData(all);
+  const baseline = cloudBaseline.data[tanggal] || emptyDayData();
+  const changes = [];
+  ['transaksi', 'pengeluaran', 'minuman'].forEach(collection => {
+    const previousIds = new Set((baseline[collection] || []).map(record => String(record.id)));
+    const nextIds = new Set((dayObj[collection] || []).map(record => String(record.id)));
+    (dayObj[collection] || []).forEach(record => {
+      if (!previousIds.has(String(record.id))) {
+        changes.push({ opId: operationId(collection, tanggal, 'put', record.id), date: tanggal, collection, recordId: String(record.id), action: 'put', record });
+      }
+    });
+    (baseline[collection] || []).forEach(record => {
+      if (!nextIds.has(String(record.id))) {
+        changes.push({ opId: operationId(collection, tanggal, 'delete', record.id), date: tanggal, collection, recordId: String(record.id), action: 'delete' });
+      }
+    });
+  });
+  if (!changes.length) return Promise.resolve();
+  cloudBaseline.data[tanggal] = cloneData(dayObj);
+  return enqueueCloudChanges(changes, tanggal).catch(error => {
+    changes.forEach(operation => pendingCloudOps.delete(operation.opId));
+    cloudBaseline.data[tanggal] = cloneData(baseline);
+    cloudState.data[tanggal] = cloneData(cloudBaseline.data[tanggal]);
+    throw error;
+  });
 }
 
 function getSheetUrl() { return localStorage.getItem(LS_SHEET_URL) || DEFAULT_SHEET_URL; }
@@ -150,8 +256,16 @@ function goToTab(tab) {
 function initTanggal() {
   const input = document.getElementById('tanggal-aktif');
   input.value = tanggalAktif;
-  input.addEventListener('change', () => {
-    tanggalAktif = input.value || todayStr();
+  input.addEventListener('change', async () => {
+    const tanggalBaru = input.value || todayStr();
+    try {
+      await loadCloudDay(tanggalBaru);
+    } catch (error) {
+      input.value = tanggalAktif;
+      toast('Data tanggal tersebut gagal dimuat dari cloud', true);
+      return;
+    }
+    tanggalAktif = tanggalBaru;
     renderAllForTanggal();
   });
 }
@@ -170,7 +284,7 @@ function renderDropdownLapangan() {
   const sel = document.getElementById('input-lapangan');
   const list = getLapangan();
   const prev = sel.value;
-  sel.innerHTML = list.map(l => `<option value="${l.id}">${l.nama}</option>`).join('');
+  sel.innerHTML = list.map(l => `<option value="${escapeHtml(l.id)}">${escapeHtml(l.nama)}</option>`).join('');
   if (list.some(l => l.id === prev)) sel.value = prev;
   const found = list.find(l => l.id === sel.value) || list[0];
   if (found) document.getElementById('input-harga-jam').value = found.harga;
@@ -187,15 +301,15 @@ function renderTabelLapangan() {
   const tbody = document.querySelector('#tabel-lapangan tbody');
   tbody.innerHTML = list.map(l => `
     <tr>
-      <td>${l.nama}</td>
+      <td>${escapeHtml(l.nama)}</td>
       <td>${fmtRupiah(l.harga)}</td>
-      <td><button class="btn-del" data-id="${l.id}"><i class="fa-solid fa-trash"></i></button></td>
+      <td><button class="btn-del" data-id="${escapeHtml(l.id)}"><i class="fa-solid fa-trash"></i></button></td>
     </tr>
   `).join('');
   tbody.querySelectorAll('.btn-del').forEach(btn => {
-    btn.addEventListener('click', () => {
+    btn.addEventListener('click', async () => {
       const updated = getLapangan().filter(l => l.id !== btn.dataset.id);
-      saveLapangan(updated);
+      try { await saveLapangan(updated); } catch (error) { toast('Lapangan gagal dihapus dari cloud', true); return; }
       renderTabelLapangan();
       renderDropdownLapangan();
       renderLiveBooking();
@@ -205,14 +319,14 @@ function renderTabelLapangan() {
 }
 
 function initFormLapangan() {
-  document.getElementById('form-lapangan').addEventListener('submit', (e) => {
+  document.getElementById('form-lapangan').addEventListener('submit', async (e) => {
     e.preventDefault();
     const nama = document.getElementById('input-nama-lapangan').value.trim();
     const harga = Number(document.getElementById('input-harga-default').value);
     if (!nama || harga < 0) return;
     const list = getLapangan();
     list.push({ id: uid(), nama, harga });
-    saveLapangan(list);
+    try { await saveLapangan(list); } catch (error) { toast('Lapangan gagal disimpan ke cloud', true); return; }
     e.target.reset();
     renderTabelLapangan();
     renderDropdownLapangan();
@@ -226,7 +340,7 @@ function renderDropdownMinuman() {
   const sel = document.getElementById('input-jenis-minuman');
   const list = getMinuman();
   const prev = sel.value;
-  sel.innerHTML = list.map(m => `<option value="${m.id}">${m.nama}</option>`).join('');
+  sel.innerHTML = list.map(m => `<option value="${escapeHtml(m.id)}">${escapeHtml(m.nama)}</option>`).join('');
   if (list.some(m => m.id === prev)) sel.value = prev;
   sel.onchange = () => {
     syncMinumanFormMode();
@@ -239,15 +353,15 @@ function renderTabelMinumanSetting() {
   const tbody = document.querySelector('#tabel-minuman-setting tbody');
   tbody.innerHTML = list.map(m => `
     <tr>
-      <td>${m.nama}</td>
+      <td>${escapeHtml(m.nama)}</td>
       <td>${fmtRupiah(m.harga)}</td>
-      <td><button class="btn-del" data-id="${m.id}"><i class="fa-solid fa-trash"></i></button></td>
+      <td><button class="btn-del" data-id="${escapeHtml(m.id)}"><i class="fa-solid fa-trash"></i></button></td>
     </tr>
   `).join('');
   tbody.querySelectorAll('.btn-del').forEach(btn => {
-    btn.addEventListener('click', () => {
+    btn.addEventListener('click', async () => {
       const updated = getMinuman().filter(m => m.id !== btn.dataset.id);
-      saveMinuman(updated);
+      try { await saveMinuman(updated); } catch (error) { toast('Minuman gagal dihapus dari cloud', true); return; }
       renderTabelMinumanSetting();
       renderDropdownMinuman();
       toast('Minuman dihapus');
@@ -263,7 +377,7 @@ function initFormMinumanSetting() {
     previewEl.textContent = v > 0 ? '= ' + fmtRupiah(v * 1000) : 'Ketik angka untuk melihat konversi →';
   });
 
-  document.getElementById('form-minuman-setting').addEventListener('submit', (e) => {
+  document.getElementById('form-minuman-setting').addEventListener('submit', async (e) => {
     e.preventDefault();
     const nama = document.getElementById('input-nama-minuman').value.trim();
     const ribuan = Number(ribuanInput.value);
@@ -274,7 +388,7 @@ function initFormMinumanSetting() {
     const harga = ribuan * 1000;
     const list = getMinuman();
     list.push({ id: uid(), nama, harga });
-    saveMinuman(list);
+    try { await saveMinuman(list); } catch (error) { toast('Minuman gagal disimpan ke cloud', true); return; }
     e.target.reset();
     previewEl.textContent = 'Ketik angka untuk melihat konversi →';
     renderTabelMinumanSetting();
@@ -381,7 +495,7 @@ function initFormTransaksi() {
     });
   });
 
-  document.getElementById('form-transaksi').addEventListener('submit', (e) => {
+  document.getElementById('form-transaksi').addEventListener('submit', async (e) => {
     e.preventDefault();
     if (!validateSlotPreview()) { toast('Slot bentrok dengan booking lain', true); return; }
 
@@ -393,7 +507,8 @@ function initFormTransaksi() {
     const hargaJam = Number(document.getElementById('input-harga-jam').value);
     const nama = document.getElementById('input-nama').value.trim() || '-';
     const metode = document.getElementById('input-metode').value;
-    const kasir = document.getElementById('input-kasir-gor').value;
+    const shift = document.getElementById('input-kasir-gor').value;
+    const kasir = `${shift} · ${currentUser.nama}`;
     const total = jam * hargaJam;
 
     if (!jam || hargaJam < 0 || !mulai) {
@@ -415,9 +530,10 @@ function initFormTransaksi() {
       durasi: jam,
       metode,
       kasir,
+      petugas: currentUser.nama,
       total
     });
-    saveDayData(tanggalAktif, day);
+    try { await saveDayData(tanggalAktif, day); } catch (error) { toast('Booking belum tersimpan di cloud. Coba lagi.', true); return; }
 
     e.target.reset();
     document.querySelectorAll('.pay-btn[data-metode]').forEach(b => b.classList.remove('active'));
@@ -460,21 +576,21 @@ function renderTransaksi() {
   tbody.innerHTML = day.transaksi.slice().reverse().map(t => `
     <tr>
       <td>${t.mulai}${t.selesai ? '–' + t.selesai : ''}</td>
-      <td>${t.lapangan}</td>
-      <td>${t.pelanggan}</td>
+      <td>${escapeHtml(t.lapangan)}</td>
+      <td>${escapeHtml(t.pelanggan)}</td>
       <td>${fmtDurasi(t.durasi)}</td>
-      <td><span class="pill-metode ${t.metode}">${t.metode}</span></td>
-      <td><span class="pill-kasir">${t.kasir || '-'}</span></td>
+      <td><span class="pill-metode ${escapeHtml(t.metode)}">${escapeHtml(t.metode)}</span></td>
+      <td><span class="pill-kasir">${escapeHtml(t.kasir || '-')}</span></td>
       <td>${fmtRupiah(t.total)}</td>
-      <td><button class="btn-del" data-id="${t.id}"><i class="fa-solid fa-trash"></i></button></td>
+      <td><button class="btn-del" data-id="${escapeHtml(t.id)}"><i class="fa-solid fa-trash"></i></button></td>
     </tr>
   `).join('');
 
   tbody.querySelectorAll('.btn-del').forEach(btn => {
-    btn.addEventListener('click', () => {
+    btn.addEventListener('click', async () => {
       const d = getDayData(tanggalAktif);
       d.transaksi = d.transaksi.filter(t => t.id !== btn.dataset.id);
-      saveDayData(tanggalAktif, d);
+      try { await saveDayData(tanggalAktif, d); } catch (error) { toast('Booking belum bisa dihapus dari cloud', true); return; }
       renderTransaksi();
       renderLiveBooking();
       validateSlotPreview();
@@ -513,7 +629,7 @@ function renderLiveBookingBoard(tableSelector, labelSelector, selectedLapanganId
   }
 
   let headHtml = '<th>Jam</th>';
-  visibleList.forEach(l => headHtml += `<th>${l.nama}</th>`);
+  visibleList.forEach(l => headHtml += `<th>${escapeHtml(l.nama)}</th>`);
   if (thead) thead.innerHTML = headHtml;
 
   tbody.innerHTML = Array.from({ length: JAM_TUTUP - JAM_BUKA + 1 }, (_, index) => {
@@ -529,9 +645,9 @@ function renderLiveBookingBoard(tableSelector, labelSelector, selectedLapanganId
         return slotMulai < tSelesai && tMulai < slotSelesai;
       });
       if (trx) {
-        row += `<td><div class="slot booked" data-trx-id="${trx.id}" title="Klik untuk lihat detail / batalkan">${trx.pelanggan}<small>${trx.metode} · ${trx.kasir || '-'}</small></div></td>`;
+        row += `<td><div class="slot booked" data-trx-id="${escapeHtml(trx.id)}" title="Klik untuk lihat detail / batalkan">${escapeHtml(trx.pelanggan)}<small>${escapeHtml(trx.metode)} · ${escapeHtml(trx.kasir || '-')}</small></div></td>`;
       } else {
-        row += `<td><div class="slot free" data-lapangan="${l.id}" data-jam="${pad2(h)}:00">Kosong</div></td>`;
+        row += `<td><button type="button" class="slot free" data-lapangan="${escapeHtml(l.id)}" data-jam="${pad2(h)}:00" aria-label="Booking ${escapeHtml(l.nama)} pukul ${pad2(h)}:00">Kosong<small>Tap untuk booking</small></button></td>`;
       }
     });
     return `<tr>${row}</tr>`;
@@ -561,8 +677,9 @@ function renderLiveLapanganPicker() {
   const root = document.getElementById('live-lapangan-picker');
   if (!root) return;
   const list = getLapangan();
+  if (!list.some(l => l.id === selectedLiveLapanganId)) selectedLiveLapanganId = list.length ? list[0].id : null;
   root.innerHTML = list.map(l => `
-    <button type="button" class="lapangan-chip ${l.id === selectedLiveLapanganId ? 'active' : ''}" data-id="${l.id}">${l.nama}</button>
+    <button type="button" class="lapangan-chip ${l.id === selectedLiveLapanganId ? 'active' : ''}" data-id="${escapeHtml(l.id)}">${escapeHtml(l.nama)}</button>
   `).join('');
   root.querySelectorAll('.lapangan-chip').forEach(btn => {
     btn.addEventListener('click', () => {
@@ -593,12 +710,12 @@ function showBookingModal(trx) {
     <div class="modal-overlay" id="modal-overlay">
       <div class="modal-box">
         <h3><i class="fa-solid fa-calendar-check" style="color:var(--c-primary)"></i> Detail Booking</h3>
-        <div class="modal-row"><span>Lapangan</span><span>${trx.lapangan}</span></div>
+        <div class="modal-row"><span>Lapangan</span><span>${escapeHtml(trx.lapangan)}</span></div>
         <div class="modal-row"><span>Jam</span><span>${trx.mulai} – ${trx.selesai}</span></div>
         <div class="modal-row"><span>Durasi</span><span>${fmtDurasi(trx.durasi)}</span></div>
-        <div class="modal-row"><span>Pelanggan</span><span>${trx.pelanggan}</span></div>
-        <div class="modal-row"><span>Metode</span><span>${trx.metode}</span></div>
-        <div class="modal-row"><span>Kasir</span><span>${trx.kasir || '-'}</span></div>
+        <div class="modal-row"><span>Pelanggan</span><span>${escapeHtml(trx.pelanggan)}</span></div>
+        <div class="modal-row"><span>Metode</span><span>${escapeHtml(trx.metode)}</span></div>
+        <div class="modal-row"><span>Kasir</span><span>${escapeHtml(trx.kasir || '-')}</span></div>
         <div class="modal-row"><span>Total</span><span>${fmtRupiah(trx.total)}</span></div>
         <div class="modal-actions">
           <button class="btn-modal-close" id="btn-modal-close">Tutup</button>
@@ -611,10 +728,10 @@ function showBookingModal(trx) {
   document.getElementById('modal-overlay').addEventListener('click', (e) => {
     if (e.target.id === 'modal-overlay') closeModal();
   });
-  document.getElementById('btn-modal-cancel').addEventListener('click', () => {
+  document.getElementById('btn-modal-cancel').addEventListener('click', async () => {
     const day = getDayData(tanggalAktif);
     day.transaksi = day.transaksi.filter(t => t.id !== trx.id);
-    saveDayData(tanggalAktif, day);
+    try { await saveDayData(tanggalAktif, day); } catch (error) { toast('Booking belum bisa dibatalkan di cloud', true); return; }
     closeModal();
     renderLiveBooking();
     renderTransaksi();
@@ -642,13 +759,10 @@ function updatePreviewTotalMinuman() {
     return;
   }
 
-  if (isLinqMinumanName(m.nama)) {
-    const harga = Number(priceInput.value) || 0;
-    previewEl.textContent = fmtRupiah(harga);
-  } else {
-    const qty = Math.max(1, Number(qtyInput.value) || 1);
-    previewEl.textContent = fmtRupiah((m.harga || 0) * qty);
-  }
+  const qty = Number(qtyInput.value);
+  const hargaSatuan = isLinqMinumanName(m.nama) ? Number(priceInput.value) : Number(m.harga);
+  const total = Number.isSafeInteger(qty) && qty > 0 ? hargaSatuan * qty : 0;
+  previewEl.textContent = fmtRupiah(Number.isSafeInteger(total) ? total : 0);
 }
 
 function syncMinumanFormMode() {
@@ -663,16 +777,19 @@ function syncMinumanFormMode() {
   const m = list.find(x => x.id === sel.value) || list[0];
   const isLinq = m ? isLinqMinumanName(m.nama) : false;
 
-  qtyRow.style.display = isLinq ? 'none' : 'flex';
+  qtyRow.style.display = 'flex';
+  qtyRow.querySelector('label').textContent = isLinq ? 'Jumlah (kotak)' : 'Jumlah (biji)';
   priceRow.style.display = isLinq ? 'flex' : 'none';
-  qtyInput.disabled = isLinq;
+  qtyInput.disabled = false;
   priceInput.disabled = !isLinq;
+  priceInput.step = isLinq ? '1' : '500';
 
+  if (!Number.isSafeInteger(Number(qtyInput.value)) || Number(qtyInput.value) < 1) qtyInput.value = 1;
   if (isLinq) {
-    if (!priceInput.value || Number(priceInput.value) < 0) priceInput.value = '';
-    qtyInput.value = 1;
+    if (!Number.isSafeInteger(Number(priceInput.value)) || Number(priceInput.value) < 1) {
+      priceInput.value = Number(m.harga) || HARGA_LINQ_PER_KOTAK;
+    }
   } else {
-    if (!qtyInput.value || Number(qtyInput.value) < 1) qtyInput.value = 1;
     priceInput.value = '';
   }
 
@@ -691,7 +808,7 @@ function initFormMinuman() {
     });
   });
 
-  document.getElementById('form-minuman').addEventListener('submit', (e) => {
+  document.getElementById('form-minuman').addEventListener('submit', async (e) => {
     e.preventDefault();
     const sel = document.getElementById('input-jenis-minuman');
     const minumanId = sel.value;
@@ -700,33 +817,45 @@ function initFormMinuman() {
     if (!m) { toast('Pilih minuman terlebih dahulu', true); return; }
 
     const isLinq = isLinqMinumanName(m.nama);
-    const jumlah = isLinq ? 1 : Math.max(1, Number(document.getElementById('input-jumlah-minuman').value) || 1);
-    const hargaSatuan = isLinq ? Number(document.getElementById('input-harga-minuman').value) : Number(m.harga || 0);
-    const kasir = document.getElementById('input-kasir-minuman').value;
+    const jumlah = Number(document.getElementById('input-jumlah-minuman').value);
+    const hargaSatuan = isLinq ? Number(document.getElementById('input-harga-minuman').value) : Number(m.harga);
+    const shift = document.getElementById('input-kasir-minuman').value;
+    const kasir = `${shift} · ${currentUser.nama}`;
 
-    if (isLinq) {
-      if (!Number.isFinite(hargaSatuan) || hargaSatuan < 0) {
-        toast('Isi harga Linq dengan benar', true);
-        return;
-      }
-    } else if (jumlah < 1) {
-      toast('Jumlah minuman minimal 1', true);
+    if (!Number.isSafeInteger(jumlah) || jumlah < 1) {
+      toast(isLinq ? 'Jumlah kotak harus bilangan bulat minimal 1' : 'Jumlah minuman harus bilangan bulat minimal 1', true);
       return;
     }
 
-    const total = isLinq ? hargaSatuan : hargaSatuan * jumlah;
-    const day = getDayData(tanggalAktif);
-    day.minuman.push({
-      id: uid(),
-      jam: jamSekarang(),
-      minumanId,
-      nama: m.nama,
-      jumlah,
-      hargaSatuan,
-      kasir,
-      total
-    });
-    saveDayData(tanggalAktif, day);
+    const total = hargaSatuan * jumlah;
+    if (!Number.isSafeInteger(hargaSatuan) || hargaSatuan <= 0 || !Number.isSafeInteger(total)) {
+      toast('Harga atau total penjualan tidak valid', true);
+      return;
+    }
+
+    const submitButton = e.currentTarget.querySelector('[type="submit"]');
+    submitButton.disabled = true;
+    try {
+      const day = getDayData(tanggalAktif);
+      if (!Array.isArray(day.minuman)) day.minuman = [];
+      day.minuman.push({
+        id: uid(),
+        jam: jamSekarang(),
+        minumanId,
+        nama: m.nama,
+        jumlah,
+        hargaSatuan,
+        kasir,
+        petugas: currentUser.nama,
+        total
+      });
+      await saveDayData(tanggalAktif, day);
+    } catch (error) {
+      toast('Penjualan gagal disimpan. Periksa penyimpanan perangkat lalu coba lagi.', true);
+      return;
+    } finally {
+      submitButton.disabled = false;
+    }
 
     document.getElementById('input-jumlah-minuman').value = 1;
     document.getElementById('input-harga-minuman').value = '';
@@ -737,24 +866,37 @@ function initFormMinuman() {
   });
 }
 
-function catatMinumanCepat(minumanId) {
+async function catatMinumanCepat(minumanId) {
   const list = getMinuman();
   const m = list.find(x => x.id === minumanId);
   if (!m) return;
   const kasirBtn = document.querySelector('#kasir-toggle-minuman .pay-btn.active');
-  const kasir = kasirBtn ? kasirBtn.dataset.kasir : 'Admin Siang';
-  const day = getDayData(tanggalAktif);
-  day.minuman.push({
-    id: uid(),
-    jam: jamSekarang(),
-    minumanId,
-    nama: m.nama,
-    jumlah: 1,
-    hargaSatuan: m.harga,
-    kasir,
-    total: m.harga
-  });
-  saveDayData(tanggalAktif, day);
+  const shift = kasirBtn ? kasirBtn.dataset.kasir : 'Admin Siang';
+  const kasir = `${shift} · ${currentUser.nama}`;
+  const hargaSatuan = Number(m.harga);
+  if (!Number.isSafeInteger(hargaSatuan) || hargaSatuan <= 0) {
+    toast('Harga minuman tidak valid', true);
+    return;
+  }
+  try {
+    const day = getDayData(tanggalAktif);
+    if (!Array.isArray(day.minuman)) day.minuman = [];
+    day.minuman.push({
+      id: uid(),
+      jam: jamSekarang(),
+      minumanId,
+      nama: m.nama,
+      jumlah: 1,
+      hargaSatuan,
+      kasir,
+      petugas: currentUser.nama,
+      total: hargaSatuan
+    });
+    await saveDayData(tanggalAktif, day);
+  } catch (error) {
+    toast('Penjualan gagal disimpan. Periksa penyimpanan perangkat lalu coba lagi.', true);
+    return;
+  }
   renderPenjualanMinuman();
   toast('+1 ' + m.nama + ' tercatat');
 }
@@ -774,19 +916,19 @@ function renderPenjualanMinuman() {
     tbody.innerHTML = day.minuman.slice().reverse().map(m => `
       <tr>
         <td>${m.jam}</td>
-        <td>${m.nama}</td>
+        <td>${escapeHtml(m.nama)}</td>
         <td>${m.jumlah}x</td>
-        <td><span class="pill-kasir">${m.kasir || '-'}</span></td>
+        <td><span class="pill-kasir">${escapeHtml(m.kasir || '-')}</span></td>
         <td>${fmtRupiah(m.total)}</td>
-        <td><button class="btn-del" data-id="${m.id}"><i class="fa-solid fa-trash"></i></button></td>
+        <td><button class="btn-del" data-id="${escapeHtml(m.id)}"><i class="fa-solid fa-trash"></i></button></td>
       </tr>
     `).join('');
 
     tbody.querySelectorAll('.btn-del').forEach(btn => {
-      btn.addEventListener('click', () => {
+      btn.addEventListener('click', async () => {
         const d = getDayData(tanggalAktif);
         d.minuman = d.minuman.filter(m => m.id !== btn.dataset.id);
-        saveDayData(tanggalAktif, d);
+        try { await saveDayData(tanggalAktif, d); } catch (error) { toast('Penjualan belum bisa dihapus dari cloud', true); return; }
         renderPenjualanMinuman();
         toast('Penjualan dihapus');
       });
@@ -805,9 +947,9 @@ function renderPenjualanMinuman() {
     const qty = sales.reduce((a, s) => a + s.jumlah, 0);
     const total = sales.reduce((a, s) => a + s.total, 0);
     return `
-      <button type="button" class="minuman-summary-card" data-id="${m.id}" title="Tap untuk +1 ${m.nama}">
+      <button type="button" class="minuman-summary-card" data-id="${escapeHtml(m.id)}" title="Tap untuk +1 ${escapeHtml(m.nama)}">
         <span class="msc-tap"><i class="fa-solid fa-plus"></i></span>
-        <span class="msc-nama">${m.nama}</span>
+        <span class="msc-nama">${escapeHtml(m.nama)}</span>
         <span class="msc-qty">${qty}</span>
         <span class="msc-total">${fmtRupiah(total)}</span>
       </button>
@@ -829,7 +971,7 @@ function initFormPengeluaran() {
     });
   });
 
-  document.getElementById('form-pengeluaran').addEventListener('submit', (e) => {
+  document.getElementById('form-pengeluaran').addEventListener('submit', async (e) => {
     e.preventDefault();
     const kategori = document.getElementById('input-kategori-pengeluaran').value;
     const ket = document.getElementById('input-ket-pengeluaran').value.trim();
@@ -839,8 +981,8 @@ function initFormPengeluaran() {
       return;
     }
     const day = getDayData(tanggalAktif);
-    day.pengeluaran.push({ id: uid(), jam: jamSekarang(), kategori, keterangan: ket, jumlah });
-    saveDayData(tanggalAktif, day);
+    day.pengeluaran.push({ id: uid(), jam: jamSekarang(), kategori, keterangan: ket, jumlah, kasir: currentUser.nama });
+    try { await saveDayData(tanggalAktif, day); } catch (error) { toast('Pengeluaran belum tersimpan di cloud. Coba lagi.', true); return; }
     document.getElementById('input-ket-pengeluaran').value = '';
     document.getElementById('input-jumlah-pengeluaran').value = '';
     renderPengeluaran();
@@ -874,19 +1016,19 @@ function renderPengeluaran() {
     return `
     <tr>
       <td>${p.jam}</td>
-      <td><span class="pill-kategori ${kat}">${kat}</span></td>
-      <td>${p.keterangan}</td>
+      <td><span class="pill-kategori ${escapeHtml(kat)}">${escapeHtml(kat)}</span></td>
+      <td>${escapeHtml(p.keterangan)}</td>
       <td>${fmtRupiah(p.jumlah)}</td>
-      <td><button class="btn-del" data-id="${p.id}"><i class="fa-solid fa-trash"></i></button></td>
+      <td><button class="btn-del" data-id="${escapeHtml(p.id)}"><i class="fa-solid fa-trash"></i></button></td>
     </tr>
   `;
   }).join('');
 
   tbody.querySelectorAll('.btn-del').forEach(btn => {
-    btn.addEventListener('click', () => {
+    btn.addEventListener('click', async () => {
       const d = getDayData(tanggalAktif);
       d.pengeluaran = d.pengeluaran.filter(p => p.id !== btn.dataset.id);
-      saveDayData(tanggalAktif, d);
+      try { await saveDayData(tanggalAktif, d); } catch (error) { toast('Pengeluaran belum bisa dihapus dari cloud', true); return; }
       renderPengeluaran();
       toast('Pengeluaran dihapus');
     });
@@ -1169,6 +1311,7 @@ function initBtnKirimSheets() {
       return;
     }
     const payload = {
+      token: cloudToken,
       tanggal: tanggalAktif,
       futsalDepanCount: r.futsalDepan,
       futsalBelakangCount: r.futsalBelakang,
@@ -1261,8 +1404,192 @@ function showWelcome() {
   });
 }
 
-/* ---------------- INIT ---------------- */
-document.addEventListener('DOMContentLoaded', () => {
+function parseLegacyValue(key, fallback) {
+  const raw = localStorage.getItem(key);
+  return raw ? JSON.parse(raw) : fallback;
+}
+
+async function migrateLegacyData() {
+  const legacyData = parseLegacyValue(LS_DATA, {});
+  const legacyLapangan = parseLegacyValue(LS_LAPANGAN, []);
+  let legacyMinuman = parseLegacyValue(LS_MINUMAN, []);
+  legacyMinuman = legacyMinuman.map(item => {
+    if (item.satuan !== undefined || item.hargaKotak !== undefined || item.hargaSatuan !== undefined) {
+      return { id: item.id, nama: item.nama, harga: item.harga || item.hargaSatuan || item.hargaKotak || 0 };
+    }
+    return item;
+  });
+
+  if (legacyLapangan.length || legacyMinuman.length) {
+    await cloudRequest('migrate', { legacy: { lapangan: legacyLapangan, minuman: legacyMinuman } });
+  }
+  for (const [date, day] of Object.entries(legacyData)) {
+    const collections = ['transaksi', 'pengeluaran', 'minuman'];
+    const records = collections.map(collection => Array.isArray(day[collection]) ? day[collection] : []);
+    const count = Math.max(...records.map(items => items.length));
+    for (let offset = 0; offset < count; offset += 100) {
+      const batch = Object.assign({}, day);
+      collections.forEach((collection, index) => {
+        batch[collection] = records[index].slice(offset, offset + 100);
+      });
+      await cloudRequest('migrate', { legacy: { data: { [date]: batch } } });
+    }
+  }
+  localStorage.removeItem(LS_LAPANGAN);
+  localStorage.removeItem(LS_MINUMAN);
+  localStorage.removeItem(LS_DATA);
+}
+
+function escapeHtml(value) {
+  return String(value || '').replace(/[&<>"']/g, character => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+  })[character]);
+}
+
+function requestEmployeeLogin(errorMessage = '') {
+  const root = document.getElementById('welcome-root');
+  const app = document.getElementById('app');
+  app.hidden = true;
+  root.innerHTML = `
+    <div class="login-overlay">
+      <form class="login-box" id="login-form" autocomplete="on">
+        <span class="login-mark"><i class="fa-solid fa-volleyball"></i></span>
+        <p class="login-eyebrow">Dzikra Sport Center</p>
+        <h1>Login Kasir</h1>
+        <label for="login-username">Username</label>
+        <input id="login-username" name="username" type="text" autocomplete="username" required>
+        <label for="login-password">Password</label>
+        <input id="login-password" name="password" type="password" autocomplete="current-password" required>
+        <p class="login-error" id="login-error">${errorMessage ? escapeHtml(errorMessage) : ''}</p>
+        <button class="btn-submit" type="submit"><i class="fa-solid fa-right-to-bracket"></i> Masuk</button>
+      </form>
+    </div>
+  `;
+
+  return new Promise(resolve => {
+    const form = root.querySelector('#login-form');
+    const button = form.querySelector('[type="submit"]');
+    const errorEl = form.querySelector('#login-error');
+    form.querySelector('#login-username').focus();
+    form.addEventListener('submit', async event => {
+      event.preventDefault();
+      button.disabled = true;
+      errorEl.textContent = 'Memeriksa akun dan koneksi...';
+      try {
+        const result = await cloudRequest('login', {
+          username: form.elements.username.value.trim(),
+          password: form.elements.password.value
+        }, true);
+        cloudToken = result.result.token;
+        currentUser = result.result.user;
+        sessionStorage.setItem(CLOUD_TOKEN_KEY, cloudToken);
+        sessionStorage.setItem(CLOUD_TOKEN_KEY + '_user', JSON.stringify(currentUser));
+        resolve();
+      } catch (error) {
+        errorEl.textContent = error.message || 'Login gagal. Periksa koneksi dan akun.';
+        button.disabled = false;
+        form.elements.password.value = '';
+        form.elements.password.focus();
+      }
+    });
+  });
+}
+
+async function loadCloudDay(date) {
+  const result = await cloudRequest('load', { date });
+  applyCloudResponse(result.state, date);
+}
+
+async function refreshCloudDay() {
+  if (!cloudReady || document.visibilityState === 'hidden') return;
+  try {
+    const pendingDates = new Set(Array.from(pendingCloudOps.values()).map(operation => operation.date || ''));
+    for (const date of pendingDates) await enqueueCloudChanges([], date);
+    const oldCatalog = JSON.stringify([cloudState.lapangan, cloudState.minuman]);
+    await loadCloudDay(tanggalAktif);
+    if (oldCatalog !== JSON.stringify([cloudState.lapangan, cloudState.minuman])) {
+      renderTabelLapangan();
+      renderDropdownLapangan();
+      renderTabelMinumanSetting();
+      renderDropdownMinuman();
+    }
+    renderAllForTanggal();
+  } catch (error) {
+    if (/sesi login/i.test(error.message)) {
+      sessionStorage.removeItem(CLOUD_TOKEN_KEY);
+      sessionStorage.removeItem(CLOUD_TOKEN_KEY + '_user');
+      window.location.reload();
+    }
+  }
+}
+
+async function ensureCloudDefaults() {
+  if (!cloudState.lapangan.length) {
+    const list = [
+      { id: 'default-futsal-1', nama: 'Futsal 1', harga: 80000 },
+      { id: 'default-futsal-2', nama: 'Futsal 2', harga: 60000 },
+      { id: 'default-badminton-1', nama: 'Badminton 1', harga: 20000 },
+      { id: 'default-badminton-2', nama: 'Badminton 2', harga: 20000 },
+      { id: 'default-badminton-3', nama: 'Badminton 3', harga: 20000 }
+    ];
+    cloudState.lapangan = list;
+    await saveLapangan(list);
+  }
+  if (!cloudState.minuman.length) {
+    const list = [
+      { id: 'default-teh-pucuk', nama: 'Teh Pucuk', harga: 5000 },
+      { id: 'default-aqua', nama: 'Aqua', harga: 5000 },
+      { id: 'default-linq', nama: 'Linq', harga: HARGA_LINQ_PER_KOTAK }
+    ];
+    cloudState.minuman = list;
+    await saveMinuman(list);
+  }
+}
+
+async function startCloudApp() {
+  const app = document.getElementById('app');
+  const root = document.getElementById('welcome-root');
+  app.hidden = true;
+  let loaded = false;
+  let loginError = '';
+  cloudToken = sessionStorage.getItem(CLOUD_TOKEN_KEY) || '';
+  try { currentUser = JSON.parse(sessionStorage.getItem(CLOUD_TOKEN_KEY + '_user') || 'null'); } catch (_) { currentUser = null; }
+
+  if (cloudToken && currentUser) {
+    try {
+      const result = await cloudRequest('load', { date: tanggalAktif });
+      applyCloudResponse(result.state, tanggalAktif);
+      loaded = true;
+    } catch (error) {
+      loginError = error.message || 'Sesi berakhir. Silakan login kembali.';
+      sessionStorage.removeItem(CLOUD_TOKEN_KEY);
+      sessionStorage.removeItem(CLOUD_TOKEN_KEY + '_user');
+      cloudToken = '';
+      currentUser = null;
+    }
+  }
+
+  while (!loaded) {
+    await requestEmployeeLogin(loginError);
+    try {
+      const result = await cloudRequest('load', { date: tanggalAktif });
+      applyCloudResponse(result.state, tanggalAktif);
+      loaded = true;
+    } catch (error) {
+      loginError = error.message || 'Tidak dapat memuat database cloud.';
+      sessionStorage.removeItem(CLOUD_TOKEN_KEY);
+      sessionStorage.removeItem(CLOUD_TOKEN_KEY + '_user');
+      cloudToken = '';
+    }
+  }
+
+  await migrateLegacyData();
+  await loadCloudDay(tanggalAktif);
+  await ensureCloudDefaults();
+  cloudReady = true;
+  root.innerHTML = '';
+  app.hidden = false;
+
   initTabs();
   initTanggal();
   initFormTransaksi();
@@ -1273,7 +1600,6 @@ document.addEventListener('DOMContentLoaded', () => {
   initFormSheets();
   initBtnTestSheets();
   initBtnKirimSheets();
-
   renderDropdownLapangan();
   renderTabelLapangan();
   renderDropdownMinuman();
@@ -1283,15 +1609,22 @@ document.addEventListener('DOMContentLoaded', () => {
   updatePreviewTotalMinuman();
   validateSlotPreview();
   syncDurasiChips();
-
   renderLiveBooking();
   renderTransaksi();
   renderPenjualanMinuman();
   renderPengeluaran();
   renderRekap();
-
   document.getElementById('btn-cetak').addEventListener('click', () => window.print());
   document.getElementById('fab-live').addEventListener('click', () => goToTab('live'));
-
   showWelcome();
+  setInterval(refreshCloudDay, 20000);
+}
+
+/* ---------------- INIT ---------------- */
+document.addEventListener('DOMContentLoaded', () => {
+  startCloudApp().catch(error => {
+    const root = document.getElementById('welcome-root');
+    document.getElementById('app').hidden = true;
+    root.innerHTML = `<div class="login-overlay"><div class="login-box"><h1>Database belum tersedia</h1><p>${escapeHtml(error.message || 'Periksa URL Apps Script dan konfigurasi akun.')}</p><button class="btn-submit" onclick="window.location.reload()">Coba lagi</button></div></div>`;
+  });
 });

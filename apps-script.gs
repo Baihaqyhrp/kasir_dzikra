@@ -1,24 +1,19 @@
   /* ======================================================
     APPS SCRIPT - KASIR DZIKRA SPORT CENTER
-    Semua data (rekap, booking GOR, minuman, pengeluaran)
-    disimpan dalam SATU SHEET bernama "Data Kasir".
-    ------------------------------------------------------
-    CARA PASANG:
-    1. Buka Google Sheet baru (atau yang sudah ada).
-    2. Menu Extensions -> Apps Script.
-    3. Hapus semua kode default, ganti dengan isi file ini.
-    4. Klik Deploy -> New deployment.
-        - Type: Web app
-        - Execute as: Me
-        - Who has access: Anyone
-    5. Klik Deploy, izinkan akses (Authorize access).
-    6. Copy URL Web App yang muncul (diakhiri /exec).
-    7. Tempel URL itu ke app kasir, tab Pengaturan ->
-        Pengaturan Google Sheets -> Simpan.
+    Cloud store: snapshot per hari/katalog dan log operasi
+    idempotent pada spreadsheet yang sama.
+    Sheet "Data Kasir" tetap dipakai untuk ekspor rekap.
+    Akun disiapkan lewat Script Properties dan
+    setupEmployeeAccounts() sebelum deployment.
     ====================================================== */
 
   const SHEET_NAME = 'Data Kasir';
   const SCRIPT_PROP_SPREADSHEET_ID = 'KASIR_TARGET_SPREADSHEET_ID';
+  const CLOUD_DATA_NAME = 'Kasir Cloud Data';
+  const CLOUD_OPS_NAME = 'Kasir Cloud Operations';
+  const AUTH_SECRET_PROP = 'KASIR_AUTH_SECRET';
+  const USERS_PROP = 'KASIR_USERS';
+  const INITIAL_USERS_PROP = 'KASIR_INITIAL_USERS';
 
   function getSpreadsheetIdFromValue(value) {
     if (!value) return '';
@@ -125,62 +120,288 @@
     return output;
   }
 
+  function jsonResponse_(value) {
+    return setCorsHeaders_(ContentService.createTextOutput(JSON.stringify(value)))
+      .setMimeType(ContentService.MimeType.JSON);
+  }
+
+  function hashPassword_(password, salt, secret) {
+    const bytes = Utilities.computeHmacSha256Signature(String(salt) + '\n' + String(password), secret);
+    return Utilities.base64EncodeWebSafe(bytes);
+  }
+
+  function constantTimeEquals_(left, right) {
+    const a = String(left || '');
+    const b = String(right || '');
+    let difference = a.length ^ b.length;
+    const length = Math.max(a.length, b.length);
+    for (let i = 0; i < length; i++) {
+      difference |= (a.charCodeAt(i) || 0) ^ (b.charCodeAt(i) || 0);
+    }
+    return difference === 0;
+  }
+
+  function setupEmployeeAccounts() {
+    const props = PropertiesService.getScriptProperties();
+    if (props.getProperty(USERS_PROP)) throw new Error('Akun sudah disiapkan. Hapus KASIR_USERS terlebih dahulu untuk mengatur ulang.');
+    const raw = props.getProperty(INITIAL_USERS_PROP);
+    if (!raw) throw new Error('Isi Script Property KASIR_INITIAL_USERS terlebih dahulu.');
+
+    const initialUsers = JSON.parse(raw);
+    if (!Array.isArray(initialUsers) || !initialUsers.length) throw new Error('Daftar karyawan harus berupa array yang tidak kosong.');
+    const secret = Utilities.getUuid() + Utilities.getUuid() + Utilities.getUuid();
+    const users = {};
+    initialUsers.forEach(user => {
+      const username = String(user.username || '').trim().toLowerCase();
+      const password = String(user.password || '');
+      const nama = String(user.nama || '').trim();
+      if (!/^[a-z0-9._-]{3,40}$/.test(username) || password.length < 9 || !nama) {
+        throw new Error('Setiap akun perlu username valid, nama, dan password minimal 9 karakter.');
+      }
+      if (users[username]) throw new Error('Username duplikat: ' + username);
+      const salt = Utilities.getUuid();
+      users[username] = { nama: nama, salt: salt, hash: hashPassword_(password, salt, secret) };
+    });
+
+    props.setProperty(AUTH_SECRET_PROP, secret);
+    props.setProperty(USERS_PROP, JSON.stringify(users));
+    props.deleteProperty(INITIAL_USERS_PROP);
+    return 'Akun karyawan berhasil disiapkan. Hapus deployment lama dan deploy versi baru.';
+  }
+
+  function loginEmployee_(usernameValue, passwordValue) {
+    const props = PropertiesService.getScriptProperties();
+    const secret = props.getProperty(AUTH_SECRET_PROP);
+    const users = JSON.parse(props.getProperty(USERS_PROP) || '{}');
+    const username = String(usernameValue || '').trim().toLowerCase();
+    const cache = CacheService.getScriptCache();
+    const throttleKey = 'login-failures:' + Utilities.base64EncodeWebSafe(username);
+    const failures = Number(cache.get(throttleKey) || 0);
+    if (failures >= 5) throw new Error('Terlalu banyak percobaan login. Coba lagi dalam 15 menit.');
+    const user = users[username];
+    if (!secret || !user || !constantTimeEquals_(hashPassword_(passwordValue, user.salt, secret), user.hash)) {
+      cache.put(throttleKey, String(failures + 1), 900);
+      throw new Error('Username atau password salah.');
+    }
+    cache.remove(throttleKey);
+
+    const claims = { username: username, nama: user.nama, exp: Date.now() + 8 * 60 * 60 * 1000, nonce: Utilities.getUuid() };
+    const encoded = Utilities.base64EncodeWebSafe(JSON.stringify(claims));
+    const signature = Utilities.base64EncodeWebSafe(Utilities.computeHmacSha256Signature(encoded, secret));
+    return { token: encoded + '.' + signature, user: { username: username, nama: user.nama }, expiresAt: claims.exp };
+  }
+
+  function verifyToken_(token) {
+    const parts = String(token || '').split('.');
+    const props = PropertiesService.getScriptProperties();
+    const secret = props.getProperty(AUTH_SECRET_PROP);
+    if (parts.length !== 2 || !secret) throw new Error('Sesi login tidak valid. Silakan login kembali.');
+    const signature = Utilities.base64EncodeWebSafe(Utilities.computeHmacSha256Signature(parts[0], secret));
+    if (!constantTimeEquals_(signature, parts[1])) throw new Error('Sesi login tidak valid. Silakan login kembali.');
+
+    let claims;
+    try {
+      claims = JSON.parse(Utilities.newBlob(Utilities.base64DecodeWebSafe(parts[0])).getDataAsString());
+    } catch (_) {
+      throw new Error('Sesi login tidak valid. Silakan login kembali.');
+    }
+    const users = JSON.parse(props.getProperty(USERS_PROP) || '{}');
+    if (!claims.username || !users[claims.username] || Number(claims.exp) < Date.now()) {
+      throw new Error('Sesi login sudah berakhir. Silakan login kembali.');
+    }
+    return { username: claims.username, nama: users[claims.username].nama };
+  }
+
+  function getCloudSheet_(name, headers) {
+    const ss = getOrCreateSpreadsheet_();
+    let sheet = ss.getSheetByName(name);
+    if (!sheet) sheet = ss.insertSheet(name);
+    if (sheet.getLastRow() === 0) {
+      sheet.appendRow(headers);
+      sheet.setFrozenRows(1);
+      sheet.getRange(1, 1, 1, headers.length).setFontWeight('bold');
+    }
+    return sheet;
+  }
+
+  function findCloudRow_(sheet, key) {
+    if (sheet.getLastRow() < 2) return -1;
+    const match = sheet.getRange(2, 1, sheet.getLastRow() - 1, 1)
+      .createTextFinder(String(key)).matchEntireCell(true).findNext();
+    return match ? match.getRow() : -1;
+  }
+
+  function readCloudValue_(sheet, key, fallback) {
+    const rowIndex = findCloudRow_(sheet, key);
+    if (rowIndex < 0) return fallback;
+    try { return JSON.parse(String(sheet.getRange(rowIndex, 2).getValue() || '')); } catch (_) { return fallback; }
+  }
+
+  function writeCloudValue_(sheet, key, value, actor) {
+    const rowIndex = findCloudRow_(sheet, key);
+    const currentVersion = rowIndex < 0 ? 0 : Number(sheet.getRange(rowIndex, 5).getValue()) || 0;
+    const row = [key, JSON.stringify(value), new Date(), actor.nama, currentVersion + 1];
+    if (row[1].length > 45000) throw new Error('Data terlalu besar untuk satu tanggal.');
+    if (rowIndex < 0) sheet.appendRow(row);
+    else sheet.getRange(rowIndex, 1, 1, row.length).setValues([row]);
+  }
+
+  function readCloudState_(date) {
+    const dataSheet = getCloudSheet_(CLOUD_DATA_NAME, ['Kunci', 'Data JSON', 'Diperbarui', 'Oleh', 'Versi']);
+    const state = {
+      lapangan: readCloudValue_(dataSheet, 'catalog:lapangan', []),
+      minuman: readCloudValue_(dataSheet, 'catalog:minuman', []),
+      data: {}
+    };
+    if (date && /^\d{4}-\d{2}-\d{2}$/.test(date)) {
+      const empty = { transaksi: [], pengeluaran: [], minuman: [] };
+      state.data[date] = readCloudValue_(dataSheet, 'day:' + date, empty);
+    }
+    return state;
+  }
+
+  function commitCloudChanges_(changes, actor, insertOnly) {
+    if (!Array.isArray(changes) || changes.length > 500) throw new Error('Jumlah perubahan tidak valid.');
+    const lock = LockService.getScriptLock();
+    if (!lock.tryLock(10000)) throw new Error('Database sedang menerima banyak perubahan. Coba lagi sebentar lagi.');
+    try {
+      const dataSheet = getCloudSheet_(CLOUD_DATA_NAME, ['Kunci', 'Data JSON', 'Diperbarui', 'Oleh', 'Versi']);
+      const opsSheet = getCloudSheet_(CLOUD_OPS_NAME, ['Operation ID', 'Waktu Server', 'Karyawan', 'Koleksi', 'Record ID', 'Aksi']);
+      const states = {};
+      const operationsToLog = [];
+      changes.forEach(change => {
+        const collection = String(change.collection || '');
+        const action = String(change.action || '');
+        const date = String(change.date || '');
+        const recordId = String(change.recordId || '');
+        const opId = String(change.opId || '');
+        if (!['transaksi', 'pengeluaran', 'minuman', 'lapangan', 'minumanMaster'].includes(collection) ||
+            !['put', 'delete'].includes(action) || !recordId || !opId || opId.length > 180) {
+          throw new Error('Operasi penyimpanan tidak valid.');
+        }
+        const isCatalog = collection === 'lapangan' || collection === 'minumanMaster';
+        if ((!isCatalog && !/^\d{4}-\d{2}-\d{2}$/.test(date)) || (isCatalog && date)) {
+          throw new Error('Tanggal data tidak valid.');
+        }
+        if (findCloudRow_(opsSheet, opId) >= 0) return;
+
+        const key = isCatalog ? 'catalog:' + (collection === 'lapangan' ? 'lapangan' : 'minuman') : 'day:' + date;
+        if (!states[key]) {
+          const fallback = isCatalog ? [] : { transaksi: [], pengeluaran: [], minuman: [] };
+          states[key] = readCloudValue_(dataSheet, key, fallback);
+        }
+        const records = isCatalog
+          ? states[key]
+          : states[key][collection];
+        if (!Array.isArray(records)) throw new Error('Struktur data cloud tidak valid.');
+        const existingIndex = records.findIndex(record => String(record.id) === recordId);
+
+        if (action === 'put') {
+          const record = Object.assign({}, change.record || {}, { id: recordId });
+          if (existingIndex < 0) {
+            if (insertOnly && isCatalog) {
+              const normalizedName = String(record.nama || '').trim().toLowerCase();
+              if (normalizedName && records.some(existing => String(existing.nama || '').trim().toLowerCase() === normalizedName)) {
+                operationsToLog.push([opId, new Date(), actor.nama, collection, recordId, 'put']);
+                return;
+              }
+            }
+            records.push(record);
+          }
+        } else if (existingIndex >= 0) {
+          records.splice(existingIndex, 1);
+        }
+        operationsToLog.push([opId, new Date(), actor.nama, collection, recordId, action]);
+      });
+
+      Object.keys(states).forEach(key => writeCloudValue_(dataSheet, key, states[key], actor));
+      if (operationsToLog.length) {
+        opsSheet.getRange(opsSheet.getLastRow() + 1, 1, operationsToLog.length, 6).setValues(operationsToLog);
+      }
+    } finally {
+      lock.releaseLock();
+    }
+  }
+
+  function migrationChanges_(legacy) {
+    const changes = [];
+    const collections = ['transaksi', 'pengeluaran', 'minuman'];
+    const data = legacy && legacy.data && typeof legacy.data === 'object' ? legacy.data : {};
+    Object.keys(data).forEach(date => {
+      collections.forEach(collection => {
+        const records = Array.isArray(data[date] && data[date][collection]) ? data[date][collection] : [];
+        records.forEach((record, index) => {
+          if (!record || typeof record !== 'object') return;
+          const id = String(record.id || 'legacy-' + date + '-' + collection + '-' + index);
+          record.id = id;
+          changes.push({ opId: 'legacy:' + date + ':' + collection + ':' + id, date: date, collection: collection, recordId: id, action: 'put', record: record });
+        });
+      });
+    });
+    [['lapangan', legacy && legacy.lapangan], ['minumanMaster', legacy && legacy.minuman]].forEach(([collection, records]) => {
+      (Array.isArray(records) ? records : []).forEach((record, index) => {
+        if (!record || typeof record !== 'object') return;
+        const id = String(record.id || 'legacy-' + collection + '-' + index);
+        record.id = id;
+        changes.push({ opId: 'legacy:' + collection + ':' + id, date: '', collection: collection, recordId: id, action: 'put', record: record });
+      });
+    });
+    return changes;
+  }
+
+  function appendSummary_(payload, actor) {
+    const spreadsheetTarget = payload.spreadsheetId || payload.spreadsheetUrl || '';
+    const sheet = getOrCreateSheet_(spreadsheetTarget);
+    const now = new Date();
+    const totalPemasukan = Number(payload.totalPemasukan || 0);
+    const totalPengeluaran = Number(payload.totalPengeluaran || 0);
+    sheet.appendRow([
+      payload.tanggal || '', Number(payload.futsalDepanCount || 0), Number(payload.futsalBelakangCount || 0),
+      Number(payload.badmintonCount || 0), Number(payload.totalBooking || 0), Number(payload.totalGor || 0),
+      Number(payload.totalMinuman || 0), totalPemasukan, totalPengeluaran, Number(payload.labaBersih || 0),
+      actor.nama + ' (' + actor.username + ')', now
+    ]);
+    return { spreadsheetId: sheet.getParent().getId() };
+  }
+
   function doOptions(e) {
     return ContentService.createTextOutput('').setMimeType(ContentService.MimeType.TEXT);
   }
 
   function doPost(e) {
     try {
-      const rawBody = e && e.postData && e.postData.contents ? e.postData.getDataAsString() : '{}';
-      let payload = {};
-      try {
-        payload = JSON.parse(rawBody);
-      } catch (_) {
-        try {
-          payload = JSON.parse(decodeURIComponent(rawBody));
-        } catch (__) {
-          payload = {};
-        }
+      const rawBody = e && e.postData && e.postData.contents ? e.postData.contents : '{}';
+      if (rawBody.length > 500000) throw new Error('Ukuran request terlalu besar.');
+      const payload = JSON.parse(rawBody || '{}');
+      if (!payload || typeof payload !== 'object') throw new Error('Request tidak valid.');
+      const action = String(payload.action || 'summary');
+      if (action === 'login') {
+        return jsonResponse_({ status: 'ok', result: loginEmployee_(payload.username, payload.password) });
       }
-      if (!payload || typeof payload !== 'object') payload = {};
-
-      const spreadsheetTarget = payload.spreadsheetId || payload.spreadsheetUrl || '';
-      const sheet = getOrCreateSheet_(spreadsheetTarget);
-      const tanggal = payload.tanggal || '';
-      const now = new Date();
-
-      const totalPemasukan = Number(payload.totalPemasukan || 0);
-      const totalPengeluaran = Number(payload.totalPengeluaran || 0);
-      const rowValues = [
-        tanggal,
-        Number(payload.futsalDepanCount || 0),
-        Number(payload.futsalBelakangCount || 0),
-        Number(payload.badmintonCount || 0),
-        Number(payload.totalBooking || 0),
-        Number(payload.totalGor || 0),
-        Number(payload.totalMinuman || 0),
-        totalPemasukan,
-        totalPengeluaran,
-        Number(payload.labaBersih || 0),
-        String(payload.adminUpload || '-'),
-        now
-      ];
-      sheet.appendRow(rowValues);
-
-      const spreadsheetId = sheet.getParent().getId();
-      return setCorsHeaders_(ContentService.createTextOutput(
-        JSON.stringify({ status: 'ok', spreadsheetId: spreadsheetId })
-      )).setMimeType(ContentService.MimeType.JSON);
-
+      const actor = verifyToken_(payload.token);
+      if (action === 'load') return jsonResponse_({ status: 'ok', state: readCloudState_(String(payload.date || '')), serverTime: new Date().toISOString() });
+      if (action === 'mutate') {
+        commitCloudChanges_(payload.changes, actor, false);
+        const state = readCloudState_(String(payload.date || ''));
+        return jsonResponse_({ status: 'ok', state: state });
+      }
+      if (action === 'migrate') {
+        const changes = migrationChanges_(payload.legacy || {});
+        for (let i = 0; i < changes.length; i += 200) {
+          commitCloudChanges_(changes.slice(i, i + 200), actor, true);
+        }
+        return jsonResponse_({ status: 'ok', imported: changes.length });
+      }
+      if (action === 'summary') {
+        const result = appendSummary_(payload, actor);
+        return jsonResponse_({ status: 'ok', spreadsheetId: result.spreadsheetId });
+      }
+      throw new Error('Aksi tidak dikenali.');
     } catch (err) {
-      return setCorsHeaders_(ContentService.createTextOutput(
-        JSON.stringify({ status: 'error', message: err.message })
-      )).setMimeType(ContentService.MimeType.JSON);
+      return jsonResponse_({ status: 'error', message: err.message || 'Terjadi kesalahan server.' });
     }
   }
 
   function doGet(e) {
-    return setCorsHeaders_(ContentService.createTextOutput(
-      JSON.stringify({ status: 'ok', message: 'Web App aktif. Gunakan POST untuk kirim data.' })
-    )).setMimeType(ContentService.MimeType.JSON);
+    return jsonResponse_({ status: 'ok', message: 'Kasir cloud API aktif. Gunakan POST untuk login dan sinkronisasi.' });
   }
