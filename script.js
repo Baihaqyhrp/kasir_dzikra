@@ -390,20 +390,48 @@ function renderDropdownLapangan() {
   };
 }
 
+function resetFormLapangan() {
+  const form = document.getElementById('form-lapangan');
+  form.reset();
+  document.getElementById('edit-lapangan-id').value = '';
+  form.querySelector('[type="submit"]').innerHTML = '<i class="fa-solid fa-plus"></i> <span>Tambah Lapangan</span>';
+  document.getElementById('btn-batal-edit-lapangan').classList.remove('visible');
+}
+
 function renderTabelLapangan() {
   const list = getLapangan();
   const tbody = document.querySelector('#tabel-lapangan tbody');
   tbody.innerHTML = list.map(l => `
     <tr>
-      <td>${escapeHtml(l.nama)}</td>
+      <td><strong>${escapeHtml(l.nama)}</strong></td>
       <td>${fmtRupiah(l.harga)}</td>
-      <td><button class="btn-del" data-id="${escapeHtml(l.id)}"><i class="fa-solid fa-trash"></i></button></td>
+      <td>
+        <div class="settings-row-actions">
+          <button type="button" class="btn-edit" data-id="${escapeHtml(l.id)}" title="Edit lapangan"><i class="fa-solid fa-pencil"></i></button>
+          <button type="button" class="btn-del" data-id="${escapeHtml(l.id)}" title="Hapus lapangan"><i class="fa-solid fa-trash"></i></button>
+        </div>
+      </td>
     </tr>
   `).join('');
+  tbody.querySelectorAll('.btn-edit').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const lapangan = getLapangan().find(l => l.id === btn.dataset.id);
+      if (!lapangan) return;
+      document.getElementById('edit-lapangan-id').value = lapangan.id;
+      document.getElementById('input-nama-lapangan').value = lapangan.nama;
+      document.getElementById('input-harga-default').value = lapangan.harga;
+      document.querySelector('#form-lapangan [type="submit"]').innerHTML = '<i class="fa-solid fa-floppy-disk"></i> <span>Simpan Perubahan</span>';
+      document.getElementById('btn-batal-edit-lapangan').classList.add('visible');
+      document.getElementById('input-nama-lapangan').focus();
+    });
+  });
   tbody.querySelectorAll('.btn-del').forEach(btn => {
     btn.addEventListener('click', async () => {
+      const lapangan = getLapangan().find(l => l.id === btn.dataset.id);
+      if (!lapangan || !window.confirm(`Hapus lapangan "${lapangan.nama}" dari daftar?`)) return;
       const updated = getLapangan().filter(l => l.id !== btn.dataset.id);
       try { await saveLapangan(updated); } catch (error) { toast('Lapangan gagal dihapus dari cloud', true); return; }
+      resetFormLapangan();
       renderTabelLapangan();
       renderDropdownLapangan();
       renderLiveBooking();
@@ -413,20 +441,27 @@ function renderTabelLapangan() {
 }
 
 function initFormLapangan() {
+  document.getElementById('btn-batal-edit-lapangan').addEventListener('click', resetFormLapangan);
   document.getElementById('form-lapangan').addEventListener('submit', async (e) => {
     e.preventDefault();
     const nama = document.getElementById('input-nama-lapangan').value.trim();
     const harga = Number(document.getElementById('input-harga-default').value);
     if (!nama || harga < 0) return;
+    const editId = document.getElementById('edit-lapangan-id').value;
     const list = getLapangan();
-    list.push({ id: uid(), nama, harga });
+    if (editId) {
+      const lapangan = list.find(l => l.id === editId);
+      if (lapangan) Object.assign(lapangan, { nama, harga });
+    } else {
+      list.push({ id: uid(), nama, harga });
+    }
     const button = e.currentTarget.querySelector('[type="submit"]');
     try { await withButtonFeedback(button, () => saveLapangan(list)); } catch (error) { toast('Lapangan gagal disimpan ke cloud', true); return; }
-    e.target.reset();
+    resetFormLapangan();
     renderTabelLapangan();
     renderDropdownLapangan();
     renderLiveBooking();
-    toast('Lapangan ditambahkan');
+    toast(editId ? 'Lapangan diperbarui' : 'Lapangan ditambahkan');
   });
 }
 
@@ -443,27 +478,54 @@ function renderDropdownMinuman() {
   syncMinumanFormMode();
 }
 
+function resetFormMinumanSetting() {
+  const form = document.getElementById('form-minuman-setting');
+  form.reset();
+  document.getElementById('edit-minuman-id').value = '';
+  document.getElementById('preview-harga-minuman-setting').textContent = 'Ketik angka untuk melihat konversi →';
+  form.querySelector('[type="submit"]').innerHTML = '<i class="fa-solid fa-plus"></i> <span>Tambah Minuman</span>';
+  document.getElementById('btn-batal-edit-minuman').classList.remove('visible');
+}
+
 function renderTabelMinumanSetting() {
   const list = getMinuman();
   const tbody = document.querySelector('#tabel-minuman-setting tbody');
   tbody.innerHTML = list.map(m => `
     <tr>
-      <td>${escapeHtml(m.nama)}</td>
+      <td><strong>${escapeHtml(m.nama)}</strong></td>
       <td>${fmtRupiah(m.harga)}</td>
-      <td><button class="btn-del" data-id="${escapeHtml(m.id)}"><i class="fa-solid fa-trash"></i></button></td>
+      <td>
+        <div class="settings-row-actions">
+          <button type="button" class="btn-edit" data-id="${escapeHtml(m.id)}" title="Edit minuman"><i class="fa-solid fa-pencil"></i></button>
+          <button type="button" class="btn-del" data-id="${escapeHtml(m.id)}" title="Hapus minuman"><i class="fa-solid fa-trash"></i></button>
+        </div>
+      </td>
     </tr>
   `).join('');
+  tbody.querySelectorAll('.btn-edit').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const minuman = getMinuman().find(m => m.id === btn.dataset.id);
+      if (!minuman) return;
+      document.getElementById('edit-minuman-id').value = minuman.id;
+      document.getElementById('input-nama-minuman').value = minuman.nama;
+      document.getElementById('input-harga-minuman-setting').value = Math.round(minuman.harga / 1000);
+      document.getElementById('preview-harga-minuman-setting').textContent = '= ' + fmtRupiah(minuman.harga);
+      document.querySelector('#form-minuman-setting [type="submit"]').innerHTML = '<i class="fa-solid fa-floppy-disk"></i> <span>Simpan Perubahan</span>';
+      document.getElementById('btn-batal-edit-minuman').classList.add('visible');
+      document.getElementById('input-nama-minuman').focus();
+    });
+  });
   tbody.querySelectorAll('.btn-del').forEach(btn => {
     btn.addEventListener('click', async () => {
       const target = list.find(m => m.id === btn.dataset.id);
-      if (!target) return;
-      if (!window.confirm(`Hapus minuman "${target.nama}" dari daftar?`)) return;
+      if (!target || !window.confirm(`Hapus minuman "${target.nama}" dari daftar?`)) return;
 
       const deleted = await deleteCatalogRecord('minuman', btn.dataset.id);
       if (!deleted) {
         toast('Minuman sudah tidak ada di daftar', true);
         return;
       }
+      resetFormMinumanSetting();
       renderTabelMinumanSetting();
       renderDropdownMinuman();
       toast('Minuman dihapus dari daftar');
@@ -479,24 +541,34 @@ function initFormMinumanSetting() {
     previewEl.textContent = v > 0 ? '= ' + fmtRupiah(v * 1000) : 'Ketik angka untuk melihat konversi →';
   });
 
+  document.getElementById('btn-batal-edit-minuman').addEventListener('click', resetFormMinumanSetting);
   document.getElementById('form-minuman-setting').addEventListener('submit', async (e) => {
     e.preventDefault();
     const nama = document.getElementById('input-nama-minuman').value.trim();
     const ribuan = Number(ribuanInput.value);
-    if (!nama || !ribuan || ribuan < 0) {
+    if (!nama || ribuan < 0) {
       toast('Isi nama dan harga dengan benar', true);
       return;
     }
     const harga = ribuan * 1000;
+    const editId = document.getElementById('edit-minuman-id').value;
     const list = getMinuman();
-    list.push({ id: uid(), nama, harga });
+    if (editId) {
+      const minuman = list.find(m => m.id === editId);
+      if (minuman) Object.assign(minuman, { nama, harga });
+    } else {
+      if (!ribuan) {
+        toast('Isi nama dan harga dengan benar', true);
+        return;
+      }
+      list.push({ id: uid(), nama, harga });
+    }
     const button = e.currentTarget.querySelector('[type="submit"]');
     try { await withButtonFeedback(button, () => saveMinuman(list)); } catch (error) { toast('Minuman gagal disimpan ke cloud', true); return; }
-    e.target.reset();
-    previewEl.textContent = 'Ketik angka untuk melihat konversi →';
+    resetFormMinumanSetting();
     renderTabelMinumanSetting();
     renderDropdownMinuman();
-    toast('Minuman ditambahkan');
+    toast(editId ? 'Minuman diperbarui' : 'Minuman ditambahkan');
   });
 }
 

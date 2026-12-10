@@ -369,6 +369,7 @@
         <div class="card form-card">
           <h2><i class="fa-solid fa-futbol" style="color:var(--c-primary)"></i> Tambah / Kelola Lapangan</h2>
           <form id="form-lapangan">
+            <input type="hidden" id="edit-lapangan-id">
             <div class="form-row two-col">
               <div>
                 <label>Nama Lapangan</label>
@@ -379,7 +380,10 @@
                 <input type="number" id="input-harga-default" min="0" step="1000" required>
               </div>
             </div>
-            <button type="submit" class="btn-submit"><i class="fa-solid fa-plus"></i> Tambah Lapangan</button>
+            <div class="settings-form-actions">
+              <button type="submit" class="btn-submit"><i class="fa-solid fa-plus"></i> <span>Tambah Lapangan</span></button>
+              <button type="button" class="btn-cancel-settings" id="btn-batal-edit-lapangan"><i class="fa-solid fa-xmark"></i> Batal</button>
+            </div>
           </form>
         </div>
         <div class="card list-card">
@@ -395,6 +399,7 @@
         <div class="card form-card">
           <h2><i class="fa-solid fa-bottle-water" style="color:var(--c-minuman)"></i> Tambah / Kelola Minuman</h2>
           <form id="form-minuman-setting">
+            <input type="hidden" id="edit-minuman-id">
             <div class="form-row">
               <label>Nama Minuman</label>
               <input type="text" id="input-nama-minuman" placeholder="Contoh: Linq" required>
@@ -404,7 +409,10 @@
               <input type="number" id="input-harga-minuman-setting" min="0" step="1" placeholder="Contoh: 5" required>
               <p class="input-hint">Cukup ketik angka ribuan. <span id="preview-harga-minuman-setting">Ketik angka untuk melihat konversi →</span></p>
             </div>
-            <button type="submit" class="btn-submit btn-submit--teal"><i class="fa-solid fa-plus"></i> Tambah Minuman</button>
+            <div class="settings-form-actions">
+              <button type="submit" class="btn-submit btn-submit--teal"><i class="fa-solid fa-plus"></i> <span>Tambah Minuman</span></button>
+              <button type="button" class="btn-cancel-settings" id="btn-batal-edit-minuman"><i class="fa-solid fa-xmark"></i> Batal</button>
+            </div>
           </form>
         </div>
         <div class="card list-card">

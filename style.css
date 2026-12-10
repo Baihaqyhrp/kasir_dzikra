@@ -842,6 +842,90 @@ td button:hover,
   transform: scale(1.06);
 }
 
+.settings-row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.settings-row-actions .btn-edit {
+  background: var(--c-primary-light);
+  color: var(--c-primary-dark);
+}
+
+.settings-row-actions .btn-edit:hover {
+  background: var(--c-primary);
+  color: #ffffff;
+  transform: scale(1.06);
+}
+
+.settings-form-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.settings-form-actions .btn-submit {
+  flex: 1;
+}
+
+.btn-cancel-settings {
+  display: none;
+  min-height: 42px;
+  padding: 0 14px;
+  border: 1px solid #cbd5e1;
+  border-radius: var(--radius-sm);
+  background: #ffffff;
+  color: var(--text-secondary);
+  font-family: var(--font-body);
+  font-size: 0.84rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.btn-cancel-settings.visible {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+}
+
+.btn-cancel-settings:hover {
+  border-color: #94a3b8;
+  background: #f8fafc;
+}
+
+#tab-pengaturan .card {
+  font-family: var(--font-body);
+}
+
+#tab-pengaturan .card h2 {
+  font-family: var(--font-display);
+  letter-spacing: 0;
+}
+
+#tab-pengaturan table {
+  font-size: 0.9rem;
+}
+
+#tab-pengaturan td strong {
+  font-weight: 700;
+}
+
+@media (max-width: 520px) {
+  .settings-form-actions {
+    align-items: stretch;
+  }
+
+  .btn-cancel-settings.visible {
+    flex: 0 0 auto;
+  }
+
+  #tab-pengaturan table {
+    min-width: 420px;
+  }
+}
+
 .empty-msg {
   text-align: center;
   padding: 26px 16px;
