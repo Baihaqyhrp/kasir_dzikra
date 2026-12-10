@@ -114,6 +114,14 @@
               <input type="text" id="input-nama" placeholder="Contoh: Rian">
             </div>
             <div class="form-row">
+              <label>Pilih pembayaran</label>
+              <div class="pay-toggle payment-mode-toggle" id="payment-mode-toggle">
+                <button type="button" class="pay-btn active" data-cara-bayar="dp">DP</button>
+                <button type="button" class="pay-btn" data-cara-bayar="lunas">Lunas</button>
+              </div>
+              <input type="hidden" id="input-cara-bayar" value="dp">
+            </div>
+            <div class="form-row">
               <label>Metode Pembayaran</label>
               <div class="pay-toggle">
                 <button type="button" class="pay-btn active" data-metode="Cash"><i class="fa-solid fa-money-bill-wave"></i> Cash</button>
@@ -130,7 +138,7 @@
               <input type="hidden" id="input-kasir-gor" value="Admin Siang">
             </div>
             <div class="total-preview">
-              Total: <strong id="preview-total">Rp 0</strong>
+              Total / Dibayar sekarang / Sisa: <strong id="preview-total">Rp 0 · Rp 0 · Rp 0</strong>
             </div>
             <p class="form-warning" id="form-warning"></p>
             <button type="submit" class="btn-submit"><i class="fa-solid fa-check"></i> Simpan Booking</button>
@@ -156,7 +164,8 @@
                   <th>Metode</th>
                   <th>Kasir</th>
                   <th>Total</th>
-                  <th></th>
+                  <th>Status pembayaran</th>
+                  <th>Aksi</th>
                 </tr>
               </thead>
               <tbody></tbody>

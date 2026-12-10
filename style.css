@@ -842,6 +842,41 @@ td button:hover,
   transform: scale(1.06);
 }
 
+.booking-actions {
+  white-space: nowrap;
+}
+
+.booking-actions .btn-pay {
+  width: auto;
+  margin-right: 7px;
+  padding: 0 10px;
+  background: #dcfce7;
+  color: #166534;
+  font: inherit;
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+
+.booking-actions .btn-pay:hover {
+  background: #15803d;
+  color: #ffffff;
+}
+
+.payment-state {
+  display: inline-block;
+  min-width: max-content;
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+
+.payment-state.is-pending {
+  color: #a16207;
+}
+
+.payment-state.is-paid {
+  color: #15803d;
+}
+
 .settings-row-actions {
   display: inline-flex;
   align-items: center;
@@ -1359,6 +1394,92 @@ td button:hover,
   place-items: center;
   padding: 16px;
   animation: fadeIn 0.2s ease;
+}
+
+#modal-root .modal-box {
+  width: min(100%, 440px);
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
+  padding: 22px;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  background: #ffffff;
+  box-shadow: 0 20px 50px rgba(11, 19, 43, 0.24);
+}
+
+#modal-root .modal-box h3 {
+  margin: 0 0 16px;
+  font-size: 1.15rem;
+}
+
+#modal-root .modal-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 8px 0;
+  border-bottom: 1px solid #e2e8f0;
+  font-size: 0.9rem;
+}
+
+#modal-root .modal-row span:last-child {
+  font-weight: 700;
+  text-align: right;
+}
+
+#modal-root .settlement-label {
+  display: block;
+  margin: 14px 0 6px;
+  font-size: 0.85rem;
+  font-weight: 700;
+}
+
+#modal-root .settlement-select {
+  width: 100%;
+  padding: 10px;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  background: #ffffff;
+  font: inherit;
+}
+
+#modal-root .payment-complete {
+  margin: 14px 0 0;
+  color: #15803d;
+  font-weight: 700;
+}
+
+#modal-root .modal-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 20px;
+}
+
+#modal-root .modal-actions button {
+  min-height: 36px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 6px;
+  cursor: pointer;
+  font: inherit;
+  font-size: 0.82rem;
+  font-weight: 700;
+}
+
+#modal-root .btn-modal-close {
+  background: #e2e8f0;
+  color: #334155;
+}
+
+#modal-root .btn-modal-pay {
+  background: #15803d;
+  color: #ffffff;
+}
+
+#modal-root .btn-modal-cancel {
+  background: #ffe4e6;
+  color: #be123c;
 }
 
 #app[hidden] {

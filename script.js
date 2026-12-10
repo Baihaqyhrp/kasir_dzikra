@@ -13,6 +13,7 @@ const LS_SPREADSHEET_TARGET = 'kasir_spreadsheet_target';
 const DEFAULT_SHEET_URL = 'https://script.google.com/macros/s/AKfycbzBY_CbkGn5nQi1iT8UCa9nOkb2aIAUF628M4Z9ElT5eD73Vlj8xPSmSYg33BoA5aaT/exec';
 const PREVIOUS_DEFAULT_SHEET_URL = 'https://script.google.com/macros/s/AKfycbwgITofdr0DL_ClGqlpOYsrK4LdSK-wdv5d1P1dhlwhPZziELGFNYSjfY5YWMmqClT4/exec';
 const HARGA_LINQ_PER_KOTAK = 21000;
+const DP_PER_JAM = 10000;
 const CLOUD_TOKEN_KEY = 'kasir_cloud_session';
 
 const JAM_BUKA = 8;   // 08:00
@@ -106,7 +107,8 @@ function applyCloudOperation(state, operation) {
   const index = records.findIndex(record => String(record.id) === String(operation.recordId));
   if (operation.action === 'delete') {
     if (index >= 0) records.splice(index, 1);
-  } else if (index < 0) {
+  } else {
+    if (index >= 0) records.splice(index, 1);
     records.push(operation.record);
   }
 }
@@ -231,9 +233,14 @@ function saveDayData(tanggal, dayObj) {
   ['transaksi', 'pengeluaran', 'minuman'].forEach(collection => {
     const previousIds = new Set((baseline[collection] || []).map(record => String(record.id)));
     const nextIds = new Set((dayObj[collection] || []).map(record => String(record.id)));
+    const previousById = new Map((baseline[collection] || []).map(record => [String(record.id), record]));
     (dayObj[collection] || []).forEach(record => {
-      if (!previousIds.has(String(record.id))) {
-        changes.push({ opId: operationId(collection, tanggal, 'put', record.id), date: tanggal, collection, recordId: String(record.id), action: 'put', record });
+      const recordId = String(record.id);
+      const previous = previousById.get(recordId);
+      if (!previous || JSON.stringify(previous) !== JSON.stringify(record)) {
+        const baseOpId = operationId(collection, tanggal, 'put', record.id);
+        const opId = previous ? `${baseOpId}:${Date.now().toString(36)}` : baseOpId;
+        changes.push({ opId, date: tanggal, collection, recordId, action: 'put', record });
       }
     });
     (baseline[collection] || []).forEach(record => {
@@ -589,7 +596,18 @@ function refreshJamMulaiOptions() {
 function updatePreviewTotal() {
   const jam = Number(document.getElementById('input-jam').value) || 0;
   const harga = Number(document.getElementById('input-harga-jam').value) || 0;
-  document.getElementById('preview-total').textContent = fmtRupiah(jam * harga);
+  const total = jam * harga;
+  const mode = document.getElementById('input-cara-bayar').value;
+  const dibayar = mode === 'dp' ? Math.min(total, jam * DP_PER_JAM) : mode === 'lunas' ? total : 0;
+  document.getElementById('preview-total').textContent = `${fmtRupiah(total)} · ${fmtRupiah(dibayar)} · ${fmtRupiah(total - dibayar)}`;
+}
+
+function setModePembayaran(mode) {
+  document.getElementById('input-cara-bayar').value = mode;
+  document.querySelectorAll('#payment-mode-toggle .pay-btn').forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.caraBayar === mode);
+  });
+  updatePreviewTotal();
 }
 
 function cekBentrok(lapanganId, mulaiMenit, selesaiMenit, excludeId = null) {
@@ -644,6 +662,9 @@ function initFormTransaksi() {
   });
   document.getElementById('input-harga-jam').addEventListener('input', updatePreviewTotal);
   document.getElementById('input-mulai').addEventListener('change', validateSlotPreview);
+  document.querySelectorAll('#payment-mode-toggle .pay-btn').forEach(btn => {
+    btn.addEventListener('click', () => setModePembayaran(btn.dataset.caraBayar));
+  });
 
   document.querySelectorAll('#durasi-chips .chip').forEach(chip => {
     chip.addEventListener('click', () => {
@@ -681,10 +702,13 @@ function initFormTransaksi() {
     const jam = Number(document.getElementById('input-jam').value);
     const hargaJam = Number(document.getElementById('input-harga-jam').value);
     const nama = document.getElementById('input-nama').value.trim() || '-';
+    const caraBayar = document.getElementById('input-cara-bayar').value;
     const metode = document.getElementById('input-metode').value;
     const shift = document.getElementById('input-kasir-gor').value;
     const kasir = `${shift} · ${currentUser.nama}`;
     const total = jam * hargaJam;
+    const dp = caraBayar === 'dp' ? Math.min(total, jam * DP_PER_JAM) : total;
+    const sisa = total - dp;
 
     if (!jam || hargaJam < 0 || !mulai) {
       toast('Lengkapi data booking dengan benar', true);
@@ -697,6 +721,7 @@ function initFormTransaksi() {
     day.transaksi.push({
       id: uid(),
       waktuInput: jamSekarang(),
+      caraBayar,
       lapanganId,
       lapangan: lapanganNama,
       mulai,
@@ -706,7 +731,11 @@ function initFormTransaksi() {
       metode,
       kasir,
       petugas: currentUser.nama,
-      total
+      total,
+      dp,
+      sisa,
+      pelunasan: 0,
+      lunas: sisa === 0
     });
     const button = e.currentTarget.querySelector('[type="submit"]');
     try { await withButtonFeedback(button, () => saveDayData(tanggalAktif, day)); } catch (error) { toast('Booking belum tersimpan di cloud. Coba lagi.', true); return; }
@@ -715,6 +744,7 @@ function initFormTransaksi() {
     document.querySelectorAll('.pay-btn[data-metode]').forEach(b => b.classList.remove('active'));
     document.querySelector('.pay-btn[data-metode="Cash"]').classList.add('active');
     document.getElementById('input-metode').value = 'Cash';
+    setModePembayaran('dp');
     document.getElementById('input-jam').value = 1;
     syncDurasiChips();
     renderDropdownLapangan();
@@ -806,7 +836,8 @@ function renderTransaksi() {
       <td><span class="pill-metode ${escapeHtml(t.metode)}">${escapeHtml(t.metode)}</span></td>
       <td><span class="pill-kasir">${escapeHtml(t.kasir || '-')}</span></td>
       <td>${fmtRupiah(t.total)}</td>
-      <td><button class="btn-del" data-id="${escapeHtml(t.id)}"><i class="fa-solid fa-trash"></i></button></td>
+      <td><span class="payment-state ${t.lunas === false ? 'is-pending' : 'is-paid'}">${t.lunas === false ? `${Number(t.dp) > 0 ? `DP ${fmtRupiah(t.dp)} · ` : 'Belum bayar · '}Sisa ${fmtRupiah(t.sisa)}` : 'Lunas'}</span></td>
+      <td class="booking-actions">${t.lunas === false ? `<button type="button" class="btn-pay" data-payment-id="${escapeHtml(t.id)}"><i class="fa-solid fa-money-bill-wave"></i> Lunasi</button>` : ''}<button class="btn-del" data-id="${escapeHtml(t.id)}" aria-label="Hapus booking"><i class="fa-solid fa-trash"></i></button></td>
     </tr>
   `).join('');
 
@@ -819,6 +850,13 @@ function renderTransaksi() {
       renderLiveBooking();
       validateSlotPreview();
       toast('Booking dihapus');
+    });
+  });
+
+  tbody.querySelectorAll('.btn-pay').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const booking = getDayData(tanggalAktif).transaksi.find(t => t.id === btn.dataset.paymentId);
+      if (booking) showBookingModal(booking);
     });
   });
 }
@@ -930,6 +968,8 @@ function closeModal() {
 
 function showBookingModal(trx) {
   const root = document.getElementById('modal-root');
+  const dp = typeof trx.dp === 'number' ? trx.dp : trx.total;
+  const sisa = trx.lunas === false ? Number(trx.sisa) || 0 : 0;
   root.innerHTML = `
     <div class="modal-overlay" id="modal-overlay">
       <div class="modal-box">
@@ -941,8 +981,13 @@ function showBookingModal(trx) {
         <div class="modal-row"><span>Metode</span><span>${escapeHtml(trx.metode)}</span></div>
         <div class="modal-row"><span>Kasir</span><span>${escapeHtml(trx.kasir || '-')}</span></div>
         <div class="modal-row"><span>Total</span><span>${fmtRupiah(trx.total)}</span></div>
+        <div class="modal-row"><span>DP dibayar</span><span>${fmtRupiah(dp)}</span></div>
+        <div class="modal-row"><span>Sisa pembayaran</span><span>${fmtRupiah(sisa)}</span></div>
+        ${sisa > 0 ? `<label class="settlement-label" for="metode-pelunasan">Metode pelunasan</label>
+        <select id="metode-pelunasan" class="settlement-select"><option value="Cash">Cash</option><option value="QRIS">QRIS</option></select>` : '<p class="payment-complete">Pembayaran sudah lunas.</p>'}
         <div class="modal-actions">
           <button class="btn-modal-close" id="btn-modal-close">Tutup</button>
+          ${sisa > 0 ? `<button class="btn-modal-pay" id="btn-modal-pay"><i class="fa-solid fa-check"></i> Catat pelunasan ${fmtRupiah(sisa)}</button>` : ''}
           <button class="btn-modal-cancel" id="btn-modal-cancel"><i class="fa-solid fa-ban"></i> Batalkan Booking</button>
         </div>
       </div>
@@ -951,6 +996,20 @@ function showBookingModal(trx) {
   document.getElementById('btn-modal-close').addEventListener('click', closeModal);
   document.getElementById('modal-overlay').addEventListener('click', (e) => {
     if (e.target.id === 'modal-overlay') closeModal();
+  });
+  document.getElementById('btn-modal-pay')?.addEventListener('click', async () => {
+    const day = getDayData(tanggalAktif);
+    const booking = day.transaksi.find(t => t.id === trx.id);
+    if (!booking || booking.lunas !== false) return;
+    booking.pelunasan = Number(booking.sisa) || 0;
+    booking.metodePelunasan = document.getElementById('metode-pelunasan').value;
+    booking.sisa = 0;
+    booking.lunas = true;
+    try { await saveDayData(tanggalAktif, day); } catch (error) { toast('Pelunasan belum tersimpan di cloud', true); return; }
+    closeModal();
+    renderTransaksi();
+    renderLiveBooking();
+    toast('Pelunasan berhasil dicatat');
   });
   document.getElementById('btn-modal-cancel').addEventListener('click', async () => {
     const day = getDayData(tanggalAktif);
@@ -1327,14 +1386,23 @@ function renderPengeluaran() {
 function hitungRingkasan(tanggal) {
   const day = getDayData(tanggal);
 
-  const totalCash = day.transaksi.filter(t => t.metode === 'Cash').reduce((a, t) => a + t.total, 0);
-  const totalQris = day.transaksi.filter(t => t.metode === 'QRIS').reduce((a, t) => a + t.total, 0);
+  const totalCash = day.transaksi.reduce((total, t) => {
+    const dp = typeof t.dp === 'number' ? t.dp : Number(t.total) || 0;
+    const pelunasan = Number(t.pelunasan) || 0;
+    return total + (t.metode === 'Cash' ? dp : 0) + ((t.metodePelunasan || t.metode) === 'Cash' ? pelunasan : 0);
+  }, 0);
+  const totalQris = day.transaksi.reduce((total, t) => {
+    const dp = typeof t.dp === 'number' ? t.dp : Number(t.total) || 0;
+    const pelunasan = Number(t.pelunasan) || 0;
+    return total + (t.metode === 'QRIS' ? dp : 0) + ((t.metodePelunasan || t.metode) === 'QRIS' ? pelunasan : 0);
+  }, 0);
   const totalGor = totalCash + totalQris;
 
   const kasirGor = {};
   day.transaksi.forEach(t => {
     const k = t.kasir || 'Tanpa Kasir';
-    kasirGor[k] = (kasirGor[k] || 0) + t.total;
+    const dp = typeof t.dp === 'number' ? t.dp : Number(t.total) || 0;
+    kasirGor[k] = (kasirGor[k] || 0) + dp + (Number(t.pelunasan) || 0);
   });
 
   const futsalDepan = day.transaksi.filter(t => {
